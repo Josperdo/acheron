@@ -79,3 +79,88 @@ export function getHealth(): Promise<{ status: string }> {
 export function getGraph(): Promise<GraphData> {
   return get("/graph");
 }
+
+// --- Natural-language query (mirrors backend/app/graph/query.py) -------------
+
+export const MAX_QUESTION_LENGTH = 300; // backend/app/nl/fallback_parser.py
+
+export interface NodeFilter {
+  type?: NodeType;
+  min_tier?: PrivilegeTier;
+  node_ref?: string;
+}
+
+export interface GraphQuery {
+  start: NodeFilter;
+  target: NodeFilter;
+  max_hops: number;
+  via_edge_types?: EdgeType[];
+  shortest_only: boolean;
+  limit: number;
+}
+
+export interface PathEdge {
+  source: string;
+  target: string;
+  type: EdgeType;
+}
+
+export interface QueryPath {
+  nodes: string[];
+  edges: PathEdge[];
+  hops: number;
+}
+
+export interface QueryResult {
+  paths: QueryPath[];
+  matched_sources: string[];
+  matched_targets: string[];
+  truncated: boolean;
+}
+
+export interface QueryResponse {
+  parser: "rules" | "llm";
+  query: GraphQuery;
+  result: QueryResult;
+}
+
+/** The backend understood the request but refused the question (HTTP 422). */
+export class QueryRejectedError extends Error {
+  constructor(
+    message: string,
+    readonly examples: string[],
+  ) {
+    super(message);
+    this.name = "QueryRejectedError";
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+export async function runQuery(question: string, signal?: AbortSignal): Promise<QueryResponse> {
+  const response = await fetch(`${API_BASE_URL}/query?q=${encodeURIComponent(question)}`, { signal });
+  if (response.status === 422) {
+    // Two 422 shapes: our own {detail: {message, examples}} from the parser,
+    // and FastAPI's validation list (e.g. question too long).
+    const body: unknown = await response.json().catch(() => null);
+    const detail = isRecord(body) ? body.detail : null;
+    if (isRecord(detail) && typeof detail.message === "string") {
+      const examples = Array.isArray(detail.examples)
+        ? detail.examples.filter((e): e is string => typeof e === "string")
+        : [];
+      throw new QueryRejectedError(detail.message, examples);
+    }
+    throw new QueryRejectedError(`Questions must be 1–${MAX_QUESTION_LENGTH} characters.`, []);
+  }
+  if (!response.ok) {
+    throw new Error(`/query responded ${response.status}`);
+  }
+  return response.json() as Promise<QueryResponse>;
+}
+
+export async function getQueryExamples(): Promise<string[]> {
+  const body = await get<{ examples: string[] }>("/query/examples");
+  return body.examples;
+}

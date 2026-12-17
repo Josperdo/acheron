@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
 
-import { getGraph, type EscalationHop, type GraphData, type PrivilegeTier } from "./api/client";
+import { getGraph, type EscalationHop, type GraphData, type PrivilegeTier, type QueryResponse } from "./api/client";
 import { BlastRadiusSummary, type BlastRadiusEntry } from "./components/BlastRadiusSummary";
-import { GraphView } from "./components/GraphView";
+import { GraphView, linkKey, type GraphHighlight } from "./components/GraphView";
 import { Legend } from "./components/Legend";
 import { NarrationPanel, type QueuedHop } from "./components/NarrationPanel";
+import { QueryBar } from "./components/QueryBar";
 import { ThemeToggle } from "./components/ThemeToggle";
 import { useTheme } from "./hooks/useTheme";
 
@@ -16,6 +17,20 @@ export default function App() {
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [hopIndex, setHopIndex] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const [queryResponse, setQueryResponse] = useState<QueryResponse | null>(null);
+
+  // Memoized so GraphView's zoom-to-fit effect fires once per new result,
+  // not on every hop-timer re-render.
+  const highlight: GraphHighlight | null = useMemo(() => {
+    if (queryResponse === null) return null;
+    const nodeIds = new Set<string>();
+    const linkKeys = new Set<string>();
+    for (const path of queryResponse.result.paths) {
+      path.nodes.forEach((id) => nodeIds.add(id));
+      path.edges.forEach((e) => linkKeys.add(linkKey(e.source, e.target, e.type)));
+    }
+    return { nodeIds, linkKeys };
+  }, [queryResponse]);
 
   useEffect(() => {
     getGraph().then(setGraph).catch((err: Error) => setError(err.message));
@@ -120,6 +135,7 @@ export default function App() {
             Entra ID Attack Path Visualizer
           </span>
         </div>
+        {graph && <QueryBar nodes={graph.nodes} response={queryResponse} onResponse={setQueryResponse} />}
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
           {blastRadius > 0 && (
             <BlastRadiusSummary count={blastRadius} entries={blastRadiusEntries} onSelectIdentity={setSelectedNodeId} />
@@ -138,7 +154,13 @@ export default function App() {
         >
           <Legend />
           {error && <p style={{ color: "var(--tier-global-admin)", padding: 16 }}>{error}</p>}
-          {graph && <GraphView graph={graph} activeHop={activeHop} onNodeClick={setSelectedNodeId} theme={theme} />}
+          {graph && <GraphView
+              graph={graph}
+              activeHop={activeHop}
+              highlight={highlight}
+              onNodeClick={setSelectedNodeId}
+              theme={theme}
+            />}
         </main>
         <NarrationPanel selectedNodeDisplayName={selectedNodeDisplayName} hopQueue={hopQueue} hopIndex={hopIndex} />
       </div>

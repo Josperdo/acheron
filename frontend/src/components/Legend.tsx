@@ -68,6 +68,18 @@ export function Legend() {
         />
         Escalation path
       </Row>
+      <Row>
+        <span
+          style={{
+            display: "inline-block",
+            width: 16,
+            height: 0,
+            borderTop: "3px solid var(--query-highlight)",
+            marginRight: 8,
+          }}
+        />
+        Query match
+      </Row>
     </div>
   );
 }

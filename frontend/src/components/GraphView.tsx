@@ -24,9 +24,21 @@ interface RenderLink {
   label: string;
 }
 
+/** Nodes/links matched by a natural-language query; everything else dims. */
+export interface GraphHighlight {
+  nodeIds: Set<string>;
+  /** linkKey(source, target, type) for each matched raw edge. */
+  linkKeys: Set<string>;
+}
+
+export function linkKey(source: string, target: string, type: string): string {
+  return `${source}|${target}|${type}`;
+}
+
 interface GraphViewProps {
   graph: GraphData;
   activeHop: EscalationHop | null;
+  highlight: GraphHighlight | null;
   onNodeClick: (nodeId: string) => void;
   // Not read directly — canvas can't react to CSS changes on its own, so
   // this exists purely to force a re-render (and thus a fresh cssVar()
@@ -51,6 +63,17 @@ function cssVar(name: string): string {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 }
 
+const DIMMED_NODE_ALPHA = 0.15;
+const DIMMED_LINK_ALPHA = 0.08;
+
+/** "#rrggbb" -> "rgba(r, g, b, a)". Theme colors are hex; anything else passes through undimmed. */
+function withAlpha(color: string, alpha: number): string {
+  const match = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(color);
+  if (!match) return color;
+  const [r, g, b] = match.slice(1).map((h) => parseInt(h, 16));
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
 function isActiveHop(link: RenderLink, activeHop: EscalationHop | null): boolean {
   return (
     activeHop !== null &&
@@ -70,7 +93,7 @@ function isActiveHop(link: RenderLink, activeHop: EscalationHop | null): boolean
  * the matching link is highlighted in sequence with NarrationPanel's hop
  * text.
  */
-export function GraphView({ graph, activeHop, onNodeClick, theme }: GraphViewProps) {
+export function GraphView({ graph, activeHop, highlight, onNodeClick, theme }: GraphViewProps) {
   // theme itself isn't read — its only job is to be a prop that changes,
   // forcing this component to re-render (and thus re-resolve cssVar()
   // below with the new palette) when the theme toggles.
@@ -92,6 +115,12 @@ export function GraphView({ graph, activeHop, onNodeClick, theme }: GraphViewPro
   const rawEdgeColor = cssVar("--acheron-text-dim");
   const escalationEdgeColor = tierColor.elevated;
   const activeHopColor = cssVar("--acheron-text");
+  const queryColor = cssVar("--query-highlight");
+
+  const isNodeDimmed = (id: string | number | undefined) =>
+    highlight !== null && !highlight.nodeIds.has(String(id));
+  const isLinkMatched = (link: RenderLink) =>
+    highlight !== null && !link.isEscalation && highlight.linkKeys.has(linkKey(link.sourceId, link.targetId, link.type));
 
   const fgRef = useRef<ForceGraphMethods<RenderNode, RenderLink> | undefined>(undefined);
   const hasZoomedToFit = useRef(false);
@@ -130,6 +159,16 @@ export function GraphView({ graph, activeHop, onNodeClick, theme }: GraphViewPro
     chargeForce?.distanceMax?.(300);
   }, []);
 
+  // Frame the query result when one arrives; reframe everything when it clears.
+  useEffect(() => {
+    if (!hasZoomedToFit.current) return; // the initial settle handles the first framing
+    if (highlight === null) {
+      fgRef.current?.zoomToFit(600, 60);
+    } else if (highlight.nodeIds.size > 0) {
+      fgRef.current?.zoomToFit(600, 80, (node) => highlight.nodeIds.has(String(node.id)));
+    }
+  }, [highlight]);
+
   // Memoized so re-renders driven by the hop-stepping timer in App.tsx don't
   // hand force-graph a brand-new graphData object every ~1400ms, which
   // would make it treat the graph as new data and reset node positions.
@@ -157,6 +196,13 @@ export function GraphView({ graph, activeHop, onNodeClick, theme }: GraphViewPro
     ],
     [graph.edges, graph.escalation_edges],
   );
+  // The wrapper object must be memoized too, not just its arrays. Any new
+  // graphData identity makes force-graph's update() re-heat the simulation
+  // (forceLayout.alpha(1)), so an inline {{ nodes, links }} re-ran the
+  // physics on every App re-render: the hop timer, a query result, a theme
+  // toggle. Styling props (colors, widths, particles) are triggerUpdate:false
+  // in force-graph and can change freely without moving nodes.
+  const graphData = useMemo(() => ({ nodes, links }), [nodes, links]);
 
   return (
     <div ref={containerRef} style={{ width: "100%", height: "100%" }}>
@@ -164,7 +210,9 @@ export function GraphView({ graph, activeHop, onNodeClick, theme }: GraphViewPro
         ref={fgRef}
         width={dimensions.width}
         height={dimensions.height}
-        graphData={{ nodes, links }}
+        graphData={graphData}
+        // Caps zoomToFit too: a short query result shouldn't fill the pane at 5x.
+        maxZoom={3}
         backgroundColor={backgroundColor}
         autoPauseRedraw={false}
         cooldownTime={4000}
@@ -175,7 +223,9 @@ export function GraphView({ graph, activeHop, onNodeClick, theme }: GraphViewPro
         }}
         // Tooltips are set via innerHTML (see escapeHtml) — tenant text must be escaped.
         nodeLabel={(node) => escapeHtml(node.display_name)}
-        nodeColor={(node) => tierColor[node.tier]}
+        nodeColor={(node) =>
+          isNodeDimmed(node.id) ? withAlpha(tierColor[node.tier], DIMMED_NODE_ALPHA) : tierColor[node.tier]
+        }
         nodeVal={(node) => NODE_SIZE[node.tier]}
         // Passing a plain string here would be misread by the underlying
         // accessor-fn helper as "look up this field name on each node" (the
@@ -184,7 +234,18 @@ export function GraphView({ graph, activeHop, onNodeClick, theme }: GraphViewPro
         // check would never match. Wrapping in a function forces the literal.
         nodeCanvasObjectMode={() => "before"}
         nodeCanvasObject={(node, ctx) => {
-          if (node.tier !== "global_admin" || node.x === undefined || node.y === undefined) {
+          if (node.x === undefined || node.y === undefined) return;
+          if (highlight !== null && highlight.nodeIds.has(String(node.id))) {
+            // Halo behind query-matched nodes (mode "before": drawn under the node itself).
+            ctx.save();
+            ctx.globalAlpha = 0.35;
+            ctx.fillStyle = queryColor;
+            ctx.beginPath();
+            ctx.arc(node.x, node.y, Math.sqrt(NODE_SIZE[node.tier]) * 4 + 5, 0, 2 * Math.PI);
+            ctx.fill();
+            ctx.restore();
+          }
+          if (node.tier !== "global_admin" || isNodeDimmed(node.id)) {
             return;
           }
           const pulse = (Math.sin(Date.now() / 300) + 1) / 2; // oscillates 0..1
@@ -198,13 +259,21 @@ export function GraphView({ graph, activeHop, onNodeClick, theme }: GraphViewPro
           ctx.restore();
         }}
         linkLabel={(link) => escapeHtml(link.label)}
-        linkColor={(link) =>
-          isActiveHop(link, activeHop) ? activeHopColor : link.isEscalation ? escalationEdgeColor : rawEdgeColor
+        linkColor={(link) => {
+          if (isActiveHop(link, activeHop)) return activeHopColor;
+          if (isLinkMatched(link)) return queryColor;
+          const base = link.isEscalation ? escalationEdgeColor : rawEdgeColor;
+          return highlight !== null ? withAlpha(base, DIMMED_LINK_ALPHA) : base;
+        }}
+        linkWidth={(link) =>
+          isActiveHop(link, activeHop) ? 4 : isLinkMatched(link) ? 3 : link.isEscalation ? 2 : 1
         }
-        linkWidth={(link) => (isActiveHop(link, activeHop) ? 4 : link.isEscalation ? 2 : 1)}
         linkLineDash={(link) => (link.isEscalation ? [4, 2] : null)}
-        linkDirectionalParticles={(link) => (link.isEscalation ? 2 : 0)}
-        linkDirectionalParticleWidth={2}
+        linkDirectionalParticles={(link) =>
+          isLinkMatched(link) ? 3 : link.isEscalation && highlight === null ? 2 : 0
+        }
+        linkDirectionalParticleColor={(link) => (isLinkMatched(link) ? queryColor : escalationEdgeColor)}
+        linkDirectionalParticleWidth={(link) => (isLinkMatched(link) ? 3 : 2)}
         onNodeClick={(node) => onNodeClick(node.id as string)}
       />
     </div>
