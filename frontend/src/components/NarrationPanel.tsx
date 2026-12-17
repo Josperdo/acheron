@@ -13,6 +13,8 @@ export interface QueuedHop extends EscalationHop {
 
 interface NarrationPanelProps {
   selectedNodeDisplayName: string | null;
+  /** The selection is a scored service principal; its breakdown lives in RiskPanel. */
+  selectedNodeIsScored: boolean;
   hopQueue: QueuedHop[];
   hopIndex: number;
 }
@@ -30,7 +32,7 @@ const TIER_ACCENT: Record<PrivilegeTier, string> = {
  * list. When an identity has more than one path, each is its own
  * tier-colored group with a "Path N of M" badge, ranked shortest first.
  */
-export function NarrationPanel({ selectedNodeDisplayName, hopQueue, hopIndex }: NarrationPanelProps) {
+export function NarrationPanel({ selectedNodeDisplayName, selectedNodeIsScored, hopQueue, hopIndex }: NarrationPanelProps) {
   const activeHop = hopQueue[hopIndex] ?? null;
 
   // hopQueue is built path-by-path (see App.tsx), so hops for the same
@@ -41,16 +43,7 @@ export function NarrationPanel({ selectedNodeDisplayName, hopQueue, hopIndex }: 
   }
 
   return (
-    <aside
-      style={{
-        width: 320,
-        flexShrink: 0,
-        borderLeft: "1px solid var(--acheron-border)",
-        background: "var(--acheron-panel-bg)",
-        padding: 16,
-        overflowY: "auto",
-      }}
-    >
+    <section style={{ flex: 1, minHeight: 0, padding: 16, overflowY: "auto" }}>
       <h2
         style={{
           fontSize: 12,
@@ -72,7 +65,11 @@ export function NarrationPanel({ selectedNodeDisplayName, hopQueue, hopIndex }: 
       {selectedNodeDisplayName !== null && hopQueue.length === 0 && (
         <>
           <p style={{ fontWeight: 600, margin: "0 0 6px" }}>{selectedNodeDisplayName}</p>
-          <p style={{ color: "var(--acheron-text-dim)", fontSize: 13 }}>No known escalation path.</p>
+          <p style={{ color: "var(--acheron-text-dim)", fontSize: 13 }}>
+            {selectedNodeIsScored
+              ? "Service principal: see its risk breakdown in the risk panel above."
+              : "No known escalation path."}
+          </p>
         </>
       )}
 
@@ -162,6 +159,6 @@ export function NarrationPanel({ selectedNodeDisplayName, hopQueue, hopIndex }: 
           })}
         </>
       )}
-    </aside>
+    </section>
   );
 }

@@ -21,6 +21,13 @@
   /* Natural-language query matches: deliberately not a tier color, so a
      query result never reads as "this node is privileged". */
   --query-highlight: #5ab0ff;
+
+  /* Service-principal risk bands (app/nhi/scoring.py). Four steps from
+     calm to alarm; critical deliberately matches the Global Admin red. */
+  --risk-low: #3ecf6e;
+  --risk-medium: #e8d44d;
+  --risk-high: #f0883e;
+  --risk-critical: #e64c3c;
 }
 
 :root[data-theme="light"] {
@@ -44,6 +51,11 @@
   --acheron-vignette-center: var(--acheron-bg);
 
   --query-highlight: #1f6fd1;
+
+  --risk-low: #1f9e52;
+  --risk-medium: #a88a00;
+  --risk-high: #c8600f;
+  --risk-critical: #c93a2c;
 }
 
 * {

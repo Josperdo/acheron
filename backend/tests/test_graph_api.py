@@ -437,7 +437,9 @@ def test_live_ingestion_output_builds_and_scores():
     graph = build_graph(*asyncio.run(load_live_tenant(client)))
 
     scores = {s.node_id: s for s in score_all(graph)}
-    assert scores["sp-s-bot"].band == "high"
+    # tier-0 permission 40 + privileged entry point 25 + secret 5 + long-lived secret 5
+    assert scores["sp-s-bot"].score == 75
+    assert scores["sp-s-bot"].band == "critical"
     escalations = run_all_rules(graph)
     assert any(
         e.source == "user-u-grace" and e.target == "perm-application-RoleManagement.ReadWrite.Directory"

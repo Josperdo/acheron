@@ -12,7 +12,15 @@ from app.ingestion.fixtures import load_fixture
 from app.main import app
 from app.models.graph_models import Edge, EdgeType, Node, NodeType, PrivilegeTier
 from app.nhi.permissions import classify_graph_permission
-from app.nhi.scoring import MAX_SCORE, RiskBand, band_for, score_all, score_service_principal
+from app.nhi.scoring import (
+    ESCALATION_ENTRY_POINTS,
+    ESCALATION_ENTRY_PRIVILEGED_POINTS,
+    MAX_SCORE,
+    RiskBand,
+    band_for,
+    score_all,
+    score_service_principal,
+)
 
 
 @pytest.fixture(scope="module")
@@ -28,11 +36,11 @@ def graph() -> nx.MultiDiGraph:
     [
         (
             "sp-legacy-reporting",
-            70,
-            RiskBand.HIGH,
+            80,
+            RiskBand.CRITICAL,
             {"privileged_role", "escalation_entry_point", "client_secret", "long_lived_secret", "multiple_credentials"},
         ),
-        ("sp-deployment-bot", 55, RiskBand.HIGH, {"tier0_app_permission", "escalation_entry_point"}),
+        ("sp-deployment-bot", 65, RiskBand.HIGH, {"tier0_app_permission", "escalation_entry_point"}),
         ("sp-support-copilot", 45, RiskBand.MEDIUM, {"high_impact_permission", "ai_agent", "no_human_owner", "client_secret"}),
         ("sp-meeting-notes", 35, RiskBand.MEDIUM, {"tenant_wide_consent", "no_human_owner", "multi_tenant"}),
     ],
@@ -107,6 +115,33 @@ def test_score_is_capped_at_100():
     assert sum(f.points for f in result.factors) > MAX_SCORE
     assert result.score == MAX_SCORE
     assert result.band == RiskBand.CRITICAL
+
+
+def _entry_point_graph(permission_tier: PrivilegeTier) -> nx.MultiDiGraph:
+    """A standard user owns (and so can add credentials to) an app whose SP holds one app permission."""
+    nodes = [
+        Node(id="u", type=NodeType.IDENTITY, display_name="someone"),
+        Node(id="app", type=NodeType.RESOURCE, display_name="App"),
+        Node(id="sp", type=NodeType.SERVICE_PRINCIPAL, display_name="App"),
+        Node(id="p", type=NodeType.PERMISSION, display_name="Some.Permission", tier=permission_tier),
+    ]
+    edges = [
+        Edge(source="u", target="app", type=EdgeType.OWNS_APP),
+        Edge(source="u", target="app", type=EdgeType.CAN_ADD_CREDENTIAL),
+        Edge(source="app", target="sp", type=EdgeType.HAS_SERVICE_PRINCIPAL),
+        Edge(source="sp", target="p", type=EdgeType.HAS_APP_PERMISSION),
+    ]
+    return build_graph(nodes, edges)
+
+
+@pytest.mark.parametrize(
+    ("permission_tier", "points"),
+    [(PrivilegeTier.ELEVATED, ESCALATION_ENTRY_POINTS), (PrivilegeTier.GLOBAL_ADMIN, ESCALATION_ENTRY_PRIVILEGED_POINTS)],
+)
+def test_entry_point_weighs_more_when_sp_is_privileged(permission_tier, points):
+    result = score_service_principal(_entry_point_graph(permission_tier), "sp")
+    entry = next(f for f in result.factors if f.code == "escalation_entry_point")
+    assert entry.points == points
 
 
 def test_agent_factor_needs_another_risk():

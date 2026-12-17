@@ -1,11 +1,19 @@
 import { useEffect, useMemo, useState } from "react";
 
-import { getGraph, type EscalationHop, type GraphData, type PrivilegeTier, type QueryResponse } from "./api/client";
+import {
+  getGraph,
+  type EscalationHop,
+  type GraphData,
+  type NhiScore,
+  type PrivilegeTier,
+  type QueryResponse,
+} from "./api/client";
 import { BlastRadiusSummary, type BlastRadiusEntry } from "./components/BlastRadiusSummary";
 import { GraphView, linkKey, type GraphHighlight } from "./components/GraphView";
 import { Legend } from "./components/Legend";
 import { NarrationPanel, type QueuedHop } from "./components/NarrationPanel";
 import { QueryBar } from "./components/QueryBar";
+import { RiskPanel } from "./components/RiskPanel";
 import { ThemeToggle } from "./components/ThemeToggle";
 import { useTheme } from "./hooks/useTheme";
 
@@ -18,6 +26,7 @@ export default function App() {
   const [hopIndex, setHopIndex] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [queryResponse, setQueryResponse] = useState<QueryResponse | null>(null);
+  const [focusRequest, setFocusRequest] = useState<{ nodeId: string } | null>(null);
 
   // Memoized so GraphView's zoom-to-fit effect fires once per new result,
   // not on every hop-timer re-render.
@@ -57,6 +66,18 @@ export default function App() {
       })
       .sort((a, b) => a.hopCount - b.hopCount || a.identityDisplayName.localeCompare(b.identityDisplayName));
   }, [graph]);
+
+  const riskByNode = useMemo(
+    () => new Map<string, NhiScore>((graph?.nhi_scores ?? []).map((s) => [s.node_id, s])),
+    [graph],
+  );
+
+  // Leaderboard picks also move the camera; clicks on the canvas don't
+  // (the node is already where the user is looking).
+  const selectFromRiskPanel = (nodeId: string | null) => {
+    setSelectedNodeId(nodeId);
+    if (nodeId !== null) setFocusRequest({ nodeId });
+  };
 
   const blastRadius = useMemo(
     () => new Set(blastRadiusEntries.map((e) => e.identityId)).size,
@@ -159,10 +180,32 @@ export default function App() {
               activeHop={activeHop}
               highlight={highlight}
               onNodeClick={setSelectedNodeId}
+              riskByNode={riskByNode}
+              selectedNodeId={selectedNodeId}
+              focusRequest={focusRequest}
               theme={theme}
             />}
         </main>
-        <NarrationPanel selectedNodeDisplayName={selectedNodeDisplayName} hopQueue={hopQueue} hopIndex={hopIndex} />
+        <aside
+          style={{
+            width: 320,
+            flexShrink: 0,
+            display: "flex",
+            flexDirection: "column",
+            borderLeft: "1px solid var(--acheron-border)",
+            background: "var(--acheron-panel-bg)",
+          }}
+        >
+          {graph && (
+            <RiskPanel scores={graph.nhi_scores} selectedNodeId={selectedNodeId} onSelect={selectFromRiskPanel} />
+          )}
+          <NarrationPanel
+            selectedNodeDisplayName={selectedNodeDisplayName}
+            selectedNodeIsScored={selectedNodeId !== null && riskByNode.has(selectedNodeId)}
+            hopQueue={hopQueue}
+            hopIndex={hopIndex}
+          />
+        </aside>
       </div>
     </div>
   );

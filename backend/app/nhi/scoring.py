@@ -12,7 +12,7 @@ Factors (PIVOT-PLAN.md section 2, F3):
 | privileged_role          | 40/30  | the SP, or its app registration, holds a GA / elevated directory role |
 | high_impact_permission   | 20     | holds a high-impact Graph application permission (mail, files, sites, user writes) |
 | tenant_wide_consent      | 15     | admin-consented (AllPrincipals) delegated grant to a high-impact scope |
-| escalation_entry_point   | 15     | a non-privileged user can add credentials to its app registration |
+| escalation_entry_point   | 15/25  | a non-privileged user can add credentials to its app registration (25 when the SP is privileged: tier-0 permission or directory role) |
 | ai_agent                 | 10     | an AI agent identity with any of the factors above |
 | no_human_owner           | 10     | no user owns its app registration in this tenant |
 | multi_tenant             | 10     | a multi-tenant app (code you don't control); notes publisher verification |
@@ -35,6 +35,8 @@ from pydantic import BaseModel, Field
 from app.models.graph_models import EdgeType, NodeType, PrivilegeTier
 
 MAX_SCORE = 100
+ESCALATION_ENTRY_POINTS = 15
+ESCALATION_ENTRY_PRIVILEGED_POINTS = 25
 LONG_LIVED_SECRET_DAYS = 365
 
 
@@ -117,6 +119,9 @@ def score_service_principal(graph: nx.MultiDiGraph, sp_id: str) -> NhiScore:
     elif elevated_roles:
         add("privileged_role", 30, f"Holds the privileged directory role {_names(graph, elevated_roles)}.")
 
+    # Privileged = GA-equivalent or holding an admin role; drives escalation_entry_point's weight.
+    is_privileged = bool(tier0 or ga_roles or elevated_roles)
+
     if high_impact:
         add(
             "high_impact_permission",
@@ -147,12 +152,17 @@ def score_service_principal(graph: nx.MultiDiGraph, sp_id: str) -> NhiScore:
     ]
     if credential_adders:
         count = len(set(credential_adders))
-        add(
-            "escalation_entry_point",
-            15,
-            f"{count} non-privileged user{'s' if count > 1 else ''} can add credentials to its app "
-            "registration and sign in as it.",
-        )
+        who = f"{count} non-privileged user{'s' if count > 1 else ''} can add credentials to its app registration"
+        # Worth more when the SP is itself privileged: the entry point is then
+        # a complete escalation path, not just a foothold.
+        if is_privileged:
+            add(
+                "escalation_entry_point",
+                ESCALATION_ENTRY_PRIVILEGED_POINTS,
+                f"{who} and sign in as it, inheriting its privileged access: a complete escalation path.",
+            )
+        else:
+            add("escalation_entry_point", ESCALATION_ENTRY_POINTS, f"{who} and sign in as it.")
 
     is_agent = bool(props.get("is_agent"))
     if is_agent and factors:

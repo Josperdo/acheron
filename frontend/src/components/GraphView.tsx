@@ -1,9 +1,10 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import ForceGraph2D, { type ForceGraphMethods } from "react-force-graph-2d";
 
-import type { EscalationHop, GraphData, GraphNode, PrivilegeTier } from "../api/client";
+import type { EscalationHop, GraphData, GraphNode, NhiScore, PrivilegeTier } from "../api/client";
 import type { Theme } from "../hooks/useTheme";
 import { escapeHtml } from "../lib/escapeHtml";
+import { RISK_BAND_VAR } from "./RiskPanel";
 
 interface RenderNode extends GraphNode {
   x?: number;
@@ -40,6 +41,11 @@ interface GraphViewProps {
   activeHop: EscalationHop | null;
   highlight: GraphHighlight | null;
   onNodeClick: (nodeId: string) => void;
+  /** Risk score per service-principal node id (drives the hexagon's risk ring and AI badge). */
+  riskByNode: Map<string, NhiScore>;
+  selectedNodeId: string | null;
+  /** Pan/zoom to this node. A fresh object per request, so re-selecting the same node re-centers. */
+  focusRequest: { nodeId: string } | null;
   // Not read directly — canvas can't react to CSS changes on its own, so
   // this exists purely to force a re-render (and thus a fresh cssVar()
   // resolution + repaint) when the theme toggles. See useTheme.ts.
@@ -51,6 +57,25 @@ const NODE_SIZE: Record<PrivilegeTier, number> = {
   elevated: 5,
   global_admin: 7,
 };
+// force-graph's default nodeRelSize: a node's radius is sqrt(nodeVal) * this.
+const NODE_REL_SIZE = 4;
+
+function nodeRadius(node: GraphNode): number {
+  return Math.sqrt(NODE_SIZE[node.tier]) * NODE_REL_SIZE;
+}
+
+/** Flat-top hexagon path centered on (x, y). Service principals render as hexagons. */
+function hexagonPath(ctx: CanvasRenderingContext2D, x: number, y: number, r: number): void {
+  ctx.beginPath();
+  for (let i = 0; i < 6; i++) {
+    const angle = (Math.PI / 3) * i;
+    const px = x + r * Math.cos(angle);
+    const py = y + r * Math.sin(angle);
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+}
 
 /**
  * Canvas 2D fillStyle/strokeStyle don't understand CSS `var(--x)` syntax —
@@ -96,7 +121,16 @@ function isActiveHop(link: RenderLink, activeHop: EscalationHop | null): boolean
  * the matching link is highlighted in sequence with NarrationPanel's hop
  * text.
  */
-export function GraphView({ graph, activeHop, highlight, onNodeClick, theme }: GraphViewProps) {
+export function GraphView({
+  graph,
+  activeHop,
+  highlight,
+  onNodeClick,
+  riskByNode,
+  selectedNodeId,
+  focusRequest,
+  theme,
+}: GraphViewProps) {
   // theme itself isn't read — its only job is to be a prop that changes,
   // forcing this component to re-render (and thus re-resolve cssVar()
   // below with the new palette) when the theme toggles.
@@ -119,6 +153,7 @@ export function GraphView({ graph, activeHop, highlight, onNodeClick, theme }: G
   const escalationEdgeColor = tierColor.elevated;
   const activeHopColor = cssVar("--acheron-text");
   const queryColor = cssVar("--query-highlight");
+  const onAccentColor = cssVar("--on-accent");
 
   const isNodeDimmed = (id: string | number | undefined) =>
     highlight !== null && !highlight.nodeIds.has(String(id));
@@ -207,6 +242,17 @@ export function GraphView({ graph, activeHop, highlight, onNodeClick, theme }: G
   // in force-graph and can change freely without moving nodes.
   const graphData = useMemo(() => ({ nodes, links }), [nodes, links]);
 
+  // Center on a node picked outside the canvas (the risk leaderboard).
+  // force-graph writes x/y onto the node objects in `nodes`, so read them there.
+  useEffect(() => {
+    if (focusRequest === null) return;
+    const node = nodes.find((n) => n.id === focusRequest.nodeId);
+    if (node?.x === undefined || node.y === undefined) return;
+    fgRef.current?.centerAt(node.x, node.y, 600);
+    fgRef.current?.zoom(2.5, 600);
+    // Deliberately keyed on the request alone: only a new request moves the camera.
+  }, [focusRequest]);
+
   return (
     <div ref={containerRef} style={{ width: "100%", height: "100%" }}>
       <ForceGraph2D<RenderNode, RenderLink>
@@ -235,20 +281,73 @@ export function GraphView({ graph, activeHop, highlight, onNodeClick, theme }: G
         // standard d3-accessor convention), not "use this literal constant" —
         // it'd silently evaluate to undefined for every node and this mode
         // check would never match. Wrapping in a function forces the literal.
-        nodeCanvasObjectMode={() => "before"}
-        nodeCanvasObject={(node, ctx) => {
+        // Service principals replace the default circle with a hexagon (plus
+        // risk ring / AI badge); every other node keeps the library's circle
+        // and only gets extras drawn underneath it.
+        nodeCanvasObjectMode={(node) => (node.type === "service_principal" ? "replace" : "before")}
+        nodeCanvasObject={(node, ctx, globalScale) => {
           if (node.x === undefined || node.y === undefined) return;
+          const { x, y } = node;
+          const r = nodeRadius(node);
+          const dimmed = isNodeDimmed(node.id);
+          const isSp = node.type === "service_principal";
+
           if (highlight !== null && highlight.nodeIds.has(String(node.id))) {
-            // Halo behind query-matched nodes (mode "before": drawn under the node itself).
+            // Halo behind query-matched nodes.
             ctx.save();
             ctx.globalAlpha = 0.35;
             ctx.fillStyle = queryColor;
             ctx.beginPath();
-            ctx.arc(node.x, node.y, Math.sqrt(NODE_SIZE[node.tier]) * 4 + 5, 0, 2 * Math.PI);
+            ctx.arc(x, y, r + 5, 0, 2 * Math.PI);
             ctx.fill();
             ctx.restore();
           }
-          if (node.tier !== "global_admin" || isNodeDimmed(node.id)) {
+
+          if (node.id === selectedNodeId) {
+            ctx.save();
+            ctx.strokeStyle = activeHopColor;
+            ctx.lineWidth = 2 / globalScale; // constant 2px on screen at any zoom
+            ctx.beginPath();
+            ctx.arc(x, y, r + (isSp ? 6 : 3.5), 0, 2 * Math.PI);
+            ctx.stroke();
+            ctx.restore();
+          }
+
+          if (isSp) {
+            const fill = dimmed ? withAlpha(tierColor[node.tier], DIMMED_NODE_ALPHA) : tierColor[node.tier];
+            hexagonPath(ctx, x, y, r * 1.1);
+            ctx.fillStyle = fill;
+            ctx.fill();
+
+            const risk = riskByNode.get(String(node.id));
+            if (risk !== undefined) {
+              const ringColor = cssVar(RISK_BAND_VAR[risk.band]);
+              hexagonPath(ctx, x, y, r * 1.1 + 2.5);
+              ctx.strokeStyle = dimmed ? withAlpha(ringColor, DIMMED_NODE_ALPHA) : ringColor;
+              ctx.lineWidth = 1.6;
+              ctx.stroke();
+
+              if (risk.is_agent) {
+                const bx = x + r * 0.95;
+                const by = y - r * 0.95;
+                ctx.save();
+                if (dimmed) ctx.globalAlpha = DIMMED_NODE_ALPHA;
+                ctx.fillStyle = queryColor;
+                ctx.beginPath();
+                ctx.arc(bx, by, 3.4, 0, 2 * Math.PI);
+                ctx.fill();
+                ctx.fillStyle = onAccentColor;
+                ctx.font = "bold 3.2px sans-serif";
+                ctx.textAlign = "center";
+                ctx.textBaseline = "middle";
+                ctx.fillText("AI", bx, by + 0.2);
+                ctx.restore();
+              }
+            }
+            return;
+          }
+
+          if (node.tier !== "global_admin" || dimmed) {
             return;
           }
           const pulse = (Math.sin(Date.now() / 300) + 1) / 2; // oscillates 0..1
@@ -257,7 +356,7 @@ export function GraphView({ graph, activeHop, highlight, onNodeClick, theme }: G
           ctx.globalAlpha = 0.4 * (1 - pulse) + 0.1;
           ctx.fillStyle = tierColor.global_admin;
           ctx.beginPath();
-          ctx.arc(node.x, node.y, radius, 0, 2 * Math.PI);
+          ctx.arc(x, y, radius, 0, 2 * Math.PI);
           ctx.fill();
           ctx.restore();
         }}
