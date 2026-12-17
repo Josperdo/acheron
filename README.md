@@ -99,7 +99,7 @@ pytest
 ## Known limitations (v1)
 
 - Only 2 of the 4 planned escalation rules are scoped for v1 (app-owner credential escalation, group-owner self-add).
-- Live Microsoft Graph ingestion (`backend/app/ingestion/graph_api.py`) covers what those 2 rules need: users, app ownership/credential capability, app service-principal role assignments, group ownership/membership capability, group role assignments. Broader ingestion (service principals as identities, direct user group membership and role assignments) isn't implemented yet.
+- Live Microsoft Graph ingestion (`backend/app/ingestion/graph_api.py`) covers what those 2 rules need: users, app ownership/credential capability, app service-principal role assignments, group ownership/membership capability, group role assignments. It also ingests service principals (credential metadata only, never secret values), Microsoft Graph application permissions and delegated grants, and tenant-wide credential edges for Application Administrator / Cloud Application Administrator. Direct user group membership and role assignments and password-reset rights aren't ingested yet. Live mode is tested with a mocked Graph client only, not yet against a real tenant.
 - Single local session against one tenant at a time; no hosting/auth UI planned for v1.
 - Built-in role classification is partial: Global Administrator and a handful of elevated roles are recognized; any other directory role is treated as standard.
 
@@ -107,7 +107,7 @@ pytest
 
 This is a side project and is still being cleaned up. Known rough edges:
 
-- **Live ingestion is sequential.** App and group owners and service principals are fetched one call at a time, so large tenants are slow. These calls should run concurrently with a concurrency cap.
+- **Live ingestion is sequential.** App and group owners are fetched one call at a time, so large tenants are slow. These calls should run concurrently with a concurrency cap.
 - **No caching.** Every `GET /graph` re-ingests the tenant in live mode.
 - **Rule duplication.** The two rule modules share the same traversal shape; that will move into a shared helper once a third rule exists.
 - **Frontend polish.** Styling is mostly inline and should move into `theme.css`; edge types are typed as plain `string` on the client.

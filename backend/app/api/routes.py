@@ -12,6 +12,7 @@ from app.llm.parser import parse_with_llm
 from app.llm.providers import LLMUnavailable, get_provider
 from app.llm.query_schema import LLMOutputError, NotAnswerable
 from app.models.graph_models import Edge, Node
+from app.nhi.scoring import score_all
 from app.nl.fallback_parser import (
     EXAMPLE_QUESTIONS,
     MAX_QUESTION_LENGTH,
@@ -46,7 +47,7 @@ def health() -> dict[str, str]:
 
 @router.get("/graph")
 async def get_graph() -> dict[str, list[dict]]:
-    """Serves the ingested graph plus computed escalation edges for the frontend."""
+    """Serves the ingested graph plus computed escalation edges and service-principal risk scores."""
     nodes, edges, graph = await _load_graph()
     escalation_edges = run_all_rules(graph)
 
@@ -54,6 +55,7 @@ async def get_graph() -> dict[str, list[dict]]:
         "nodes": [n.model_dump() for n in nodes],
         "edges": [e.model_dump() for e in edges],
         "escalation_edges": [e.model_dump() for e in escalation_edges],
+        "nhi_scores": [s.model_dump(mode="json") for s in score_all(graph)],
     }
 
 

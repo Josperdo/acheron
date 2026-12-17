@@ -56,10 +56,29 @@ export interface EscalationEdge extends GraphEdge {
   hops: EscalationHop[];
 }
 
+// Mirrors backend/app/nhi/scoring.py (RiskBand, RiskFactor, NhiScore).
+export type RiskBand = "low" | "medium" | "high" | "critical";
+
+export interface RiskFactor {
+  code: string;
+  points: number;
+  reason: string;
+}
+
+export interface NhiScore {
+  node_id: string;
+  display_name: string;
+  is_agent: boolean;
+  score: number; // 0..100
+  band: RiskBand;
+  factors: RiskFactor[];
+}
+
 export interface GraphData {
   nodes: GraphNode[];
   edges: GraphEdge[];
   escalation_edges: EscalationEdge[];
+  nhi_scores: NhiScore[]; // service principals, riskiest first
 }
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8000";
