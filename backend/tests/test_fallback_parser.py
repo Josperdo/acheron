@@ -122,7 +122,7 @@ def test_query_endpoint_end_to_end():
     body = response.json()
     assert body["parser"] == "rules"
     assert body["query"]["max_hops"] == 4
-    assert body["result"]["matched_sources"] == ["user-alice", "user-dana", "user-grace"]
+    assert body["result"]["matched_sources"] == ["user-alice", "user-dana", "user-eve", "user-grace"]
 
 
 def test_query_endpoint_returns_422_with_examples_for_unknown_shape():

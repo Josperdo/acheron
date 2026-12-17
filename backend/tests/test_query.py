@@ -34,15 +34,34 @@ def test_global_admin_within_3_hops(graph):
     assert result.matched_sources == ["user-alice", "user-grace"]
 
 
-def test_global_admin_within_4_hops_adds_dana(graph):
+def test_global_admin_within_4_hops_adds_dana_and_eve(graph):
     result = run_query(graph, _to_global_admin(4))
-    assert result.matched_sources == ["user-alice", "user-dana", "user-grace"]
+    assert result.matched_sources == ["user-alice", "user-dana", "user-eve", "user-grace"]
 
     dana = next(p for p in result.paths if p.nodes[0] == "user-dana")
     assert dana.hops == 4
     assert [e.type for e in dana.edges] == [
         EdgeType.CAN_ADD_MEMBER,
         EdgeType.CAN_RESET_PASSWORD,
+        EdgeType.CAN_ADD_CREDENTIAL,
+        EdgeType.APP_HAS_ROLE,
+    ]
+
+
+def test_application_administrator_is_global_admin_equivalent(graph):
+    # App Admin can add credentials to *any* app, including one holding GA.
+    result = run_query(graph, _to_global_admin(4))
+    eve = next(p for p in result.paths if p.nodes[0] == "user-eve")
+    assert eve.nodes == [
+        "user-eve",
+        "app-payroll-sync",
+        "role-app-admin",
+        "app-legacy-reporting",
+        "role-global-admin",
+    ]
+    assert [e.type for e in eve.edges] == [
+        EdgeType.CAN_ADD_CREDENTIAL,
+        EdgeType.APP_HAS_ROLE,
         EdgeType.CAN_ADD_CREDENTIAL,
         EdgeType.APP_HAS_ROLE,
     ]
@@ -93,8 +112,10 @@ def test_shortest_only_keeps_minimum_per_pair(graph):
 
 
 def test_via_edge_types_restricts_traversal(graph):
+    # Only credential + app-role edges: alice directly, eve via Application Administrator.
+    # dana (needs CanAddMember/CanResetPassword) and grace (needs HasServicePrincipal) drop out.
     result = run_query(graph, _to_global_admin(6, via_edge_types=[EdgeType.CAN_ADD_CREDENTIAL, EdgeType.APP_HAS_ROLE]))
-    assert result.matched_sources == ["user-alice"]
+    assert result.matched_sources == ["user-alice", "user-eve"]
 
 
 def test_limit_truncates_and_flags(graph):

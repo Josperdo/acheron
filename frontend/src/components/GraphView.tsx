@@ -63,6 +63,9 @@ function cssVar(name: string): string {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 }
 
+// Fit padding for whole-graph framing. Must clear the Legend overlay
+// (~140x230px, top-left) or edge nodes render underneath it.
+const FIT_PADDING_PX = 120;
 const DIMMED_NODE_ALPHA = 0.15;
 const DIMMED_LINK_ALPHA = 0.08;
 
@@ -163,7 +166,7 @@ export function GraphView({ graph, activeHop, highlight, onNodeClick, theme }: G
   useEffect(() => {
     if (!hasZoomedToFit.current) return; // the initial settle handles the first framing
     if (highlight === null) {
-      fgRef.current?.zoomToFit(600, 60);
+      fgRef.current?.zoomToFit(600, FIT_PADDING_PX);
     } else if (highlight.nodeIds.size > 0) {
       fgRef.current?.zoomToFit(600, 80, (node) => highlight.nodeIds.has(String(node.id)));
     }
@@ -219,7 +222,7 @@ export function GraphView({ graph, activeHop, highlight, onNodeClick, theme }: G
         onEngineStop={() => {
           if (hasZoomedToFit.current) return;
           hasZoomedToFit.current = true;
-          fgRef.current?.zoomToFit(600, 60);
+          fgRef.current?.zoomToFit(600, FIT_PADDING_PX);
         }}
         // Tooltips are set via innerHTML (see escapeHtml) — tenant text must be escaped.
         nodeLabel={(node) => escapeHtml(node.display_name)}
