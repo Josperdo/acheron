@@ -5,6 +5,8 @@ export interface QueuedHop extends EscalationHop {
   pathCount: number;
   hopIndexInPath: number;
   hopCountInPath: number;
+  // Graph edges in the path; hopCountInPath counts narration steps.
+  pathLength: number;
   pathTargetDisplayName: string;
   pathTargetTier: PrivilegeTier;
 }
@@ -101,7 +103,7 @@ export function NarrationPanel({ selectedNodeDisplayName, hopQueue, hopIndex }: 
                       marginBottom: 10,
                     }}
                   >
-                    Path {pathIdx + 1} of {group[0].pathCount} · {group[0].hopCountInPath} hops · via{" "}
+                    Path {pathIdx + 1} of {group[0].pathCount} · {group[0].pathLength} {group[0].pathLength === 1 ? "hop" : "hops"} · via{" "}
                     {group[0].pathTargetDisplayName}
                   </div>
                 )}

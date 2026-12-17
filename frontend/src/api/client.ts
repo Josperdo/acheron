@@ -49,6 +49,8 @@ export interface EscalationHop {
 export interface EscalationEdge extends GraphEdge {
   // Stable hash of rule + endpoints + hop sequence (see EscalationEdge.id).
   id: string;
+  // Distinct raw graph edges walked (hops.length counts narration steps).
+  path_length: number;
   rule: string;
   narration: string;
   hops: EscalationHop[];

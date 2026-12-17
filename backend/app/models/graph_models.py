@@ -95,3 +95,17 @@ class EscalationEdge(Edge):
             separators=(",", ":"),
         )
         return hashlib.sha256(key.encode()).hexdigest()[:16]
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def path_length(self) -> int:
+        """Real graph distance: distinct raw edges walked, for ranking paths.
+
+        `hops` is a narration script, not a path: it can revisit an edge
+        (rule 1 narrates OwnsApp and CanAddCredential on the same
+        identity->app pair) and ends with a synthetic EscalatesTo summary
+        step. Counting hops directly overstated every path.
+        """
+        return len(
+            {(hop.source, hop.target) for hop in self.hops if hop.type != EdgeType.ESCALATES_TO}
+        )

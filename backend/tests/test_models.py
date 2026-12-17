@@ -93,3 +93,21 @@ def test_graph_endpoint_returns_unique_escalation_ids():
     # Stable across requests, not regenerated per call.
     again = [e["id"] for e in TestClient(app).get("/graph").json()["escalation_edges"]]
     assert ids == again
+
+
+def test_path_length_counts_distinct_graph_edges_not_narration_steps():
+    escalation = EscalationEdge(
+        source="user-a",
+        target="role-ga",
+        type=EdgeType.ESCALATES_TO,
+        rule="app_owner_credential",
+        narration="n",
+        hops=[
+            EscalationHop(source="user-a", target="app-x", type=EdgeType.OWNS_APP, narration="a"),
+            EscalationHop(source="app-x", target="role-ga", type=EdgeType.APP_HAS_ROLE, narration="b"),
+            EscalationHop(source="user-a", target="app-x", type=EdgeType.CAN_ADD_CREDENTIAL, narration="c"),
+            EscalationHop(source="user-a", target="role-ga", type=EdgeType.ESCALATES_TO, narration="d"),
+        ],
+    )
+    assert len(escalation.hops) == 4
+    assert escalation.path_length == 2

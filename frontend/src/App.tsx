@@ -37,10 +37,10 @@ export default function App() {
           identityDisplayName: identity?.display_name ?? edge.source,
           targetDisplayName: target?.display_name ?? edge.target,
           targetTier: target?.tier ?? ("standard" as PrivilegeTier),
-          hopCount: edge.hops.length,
+          hopCount: edge.path_length,
         };
       })
-      .sort((a, b) => a.hopCount - b.hopCount);
+      .sort((a, b) => a.hopCount - b.hopCount || a.identityDisplayName.localeCompare(b.identityDisplayName));
   }, [graph]);
 
   const blastRadius = useMemo(
@@ -59,7 +59,7 @@ export default function App() {
     const matchingPaths = graph.escalation_edges
       .filter((edge) => edge.source === selectedNodeId)
       .slice()
-      .sort((a, b) => a.hops.length - b.hops.length);
+      .sort((a, b) => a.path_length - b.path_length || a.hops.length - b.hops.length);
 
     return matchingPaths.flatMap((path, pathIndex) => {
       const targetNode = graph.nodes.find((n) => n.id === path.target);
@@ -70,6 +70,7 @@ export default function App() {
           pathCount: matchingPaths.length,
           hopIndexInPath,
           hopCountInPath: path.hops.length,
+          pathLength: path.path_length,
           pathTargetDisplayName: targetNode?.display_name ?? path.target,
           pathTargetTier: targetNode?.tier ?? "standard",
         }),
