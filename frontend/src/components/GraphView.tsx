@@ -3,6 +3,7 @@ import ForceGraph2D, { type ForceGraphMethods } from "react-force-graph-2d";
 
 import type { EscalationHop, GraphData, GraphNode, PrivilegeTier } from "../api/client";
 import type { Theme } from "../hooks/useTheme";
+import { escapeHtml } from "../lib/escapeHtml";
 
 interface RenderNode extends GraphNode {
   x?: number;
@@ -172,7 +173,8 @@ export function GraphView({ graph, activeHop, onNodeClick, theme }: GraphViewPro
           hasZoomedToFit.current = true;
           fgRef.current?.zoomToFit(600, 60);
         }}
-        nodeLabel={(node) => node.display_name}
+        // Tooltips are set via innerHTML (see escapeHtml) — tenant text must be escaped.
+        nodeLabel={(node) => escapeHtml(node.display_name)}
         nodeColor={(node) => tierColor[node.tier]}
         nodeVal={(node) => NODE_SIZE[node.tier]}
         // Passing a plain string here would be misread by the underlying
@@ -195,7 +197,7 @@ export function GraphView({ graph, activeHop, onNodeClick, theme }: GraphViewPro
           ctx.fill();
           ctx.restore();
         }}
-        linkLabel={(link) => link.label}
+        linkLabel={(link) => escapeHtml(link.label)}
         linkColor={(link) =>
           isActiveHop(link, activeHop) ? activeHopColor : link.isEscalation ? escalationEdgeColor : rawEdgeColor
         }
