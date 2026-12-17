@@ -25,6 +25,7 @@ import re
 import networkx as nx
 
 from app.models.graph_models import NodeType
+from app.nhi.permissions import PERMISSION_NAME_PATTERN
 
 _TOKEN_PREFIX: dict[str, str] = {
     NodeType.IDENTITY: "USER",
@@ -67,8 +68,6 @@ BUILTIN_ROLE_NAMES: frozenset[str] = frozenset(
     }
 )
 
-# Graph permission names: dot-separated PascalCase segments, no spaces.
-_PERMISSION_NAME = re.compile(r"^[A-Z][A-Za-z]{0,40}(?:\.[A-Z][A-Za-z]{0,40}){1,3}$")
 
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 _GUID = re.compile(r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b")
@@ -101,7 +100,7 @@ class Pseudonymizer:
         name = data.get("display_name", "")
         if data.get("type") == NodeType.ROLE and name in BUILTIN_ROLE_NAMES:
             return name
-        if data.get("type") == NodeType.PERMISSION and _PERMISSION_NAME.match(name):
+        if data.get("type") == NodeType.PERMISSION and PERMISSION_NAME_PATTERN.match(name):
             return name
         return None
 

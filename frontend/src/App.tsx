@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import {
   getGraph,
   type EscalationHop,
+  type ExplainTarget,
   type GraphData,
   type NhiScore,
   type PrivilegeTier,
@@ -13,6 +14,7 @@ import { GraphView, linkKey, type GraphHighlight } from "./components/GraphView"
 import { Legend } from "./components/Legend";
 import { NarrationPanel, type QueuedHop } from "./components/NarrationPanel";
 import { QueryBar } from "./components/QueryBar";
+import { RemediationDialog } from "./components/RemediationDialog";
 import { RiskPanel } from "./components/RiskPanel";
 import { ThemeToggle } from "./components/ThemeToggle";
 import { useTheme } from "./hooks/useTheme";
@@ -27,6 +29,9 @@ export default function App() {
   const [error, setError] = useState<string | null>(null);
   const [queryResponse, setQueryResponse] = useState<QueryResponse | null>(null);
   const [focusRequest, setFocusRequest] = useState<{ nodeId: string } | null>(null);
+  const [explainTarget, setExplainTarget] = useState<ExplainTarget | null>(null);
+  // Stable so the dialog's Esc listener isn't re-registered on every hop-timer tick.
+  const closeExplain = useCallback(() => setExplainTarget(null), []);
 
   // Memoized so GraphView's zoom-to-fit effect fires once per new result,
   // not on every hop-timer re-render.
@@ -102,6 +107,7 @@ export default function App() {
       return path.hops.map(
         (hop, hopIndexInPath): QueuedHop => ({
           ...hop,
+          pathId: path.id,
           pathIndex,
           pathCount: matchingPaths.length,
           hopIndexInPath,
@@ -197,16 +203,23 @@ export default function App() {
           }}
         >
           {graph && (
-            <RiskPanel scores={graph.nhi_scores} selectedNodeId={selectedNodeId} onSelect={selectFromRiskPanel} />
+            <RiskPanel
+              scores={graph.nhi_scores}
+              selectedNodeId={selectedNodeId}
+              onSelect={selectFromRiskPanel}
+              onExplain={(id) => setExplainTarget({ kind: "service_principal", id })}
+            />
           )}
           <NarrationPanel
             selectedNodeDisplayName={selectedNodeDisplayName}
             selectedNodeIsScored={selectedNodeId !== null && riskByNode.has(selectedNodeId)}
             hopQueue={hopQueue}
             hopIndex={hopIndex}
+            onExplainPath={(id) => setExplainTarget({ kind: "path", id })}
           />
         </aside>
       </div>
+      {explainTarget && <RemediationDialog target={explainTarget} onClose={closeExplain} />}
     </div>
   );
 }

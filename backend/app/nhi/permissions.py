@@ -11,9 +11,16 @@ Only Microsoft Graph's own permissions are classified; another API's
 permission names mean whatever that API says they mean.
 """
 
+import re
+
 from app.models.graph_models import PrivilegeTier
 
 MICROSOFT_GRAPH_APP_ID = "00000003-0000-0000-c000-000000000000"
+
+# Graph permission names: dot-separated PascalCase segments, no spaces. A third-party API can name
+# its permissions anything, so this shape check gates every place a permission name leaves the
+# process verbatim (LLM prompts, generated remediation code).
+PERMISSION_NAME_PATTERN = re.compile(r"^[A-Z][A-Za-z]{0,40}(?:\.[A-Z][A-Za-z]{0,40}){1,3}$")
 
 TIER0_PERMISSIONS: frozenset[str] = frozenset(
     {

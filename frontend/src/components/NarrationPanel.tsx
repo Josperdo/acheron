@@ -1,6 +1,7 @@
 import type { EscalationHop, PrivilegeTier } from "../api/client";
 
 export interface QueuedHop extends EscalationHop {
+  pathId: string; // EscalationEdge.id, for "Explain & fix"
   pathIndex: number;
   pathCount: number;
   hopIndexInPath: number;
@@ -17,6 +18,7 @@ interface NarrationPanelProps {
   selectedNodeIsScored: boolean;
   hopQueue: QueuedHop[];
   hopIndex: number;
+  onExplainPath: (pathId: string) => void;
 }
 
 const TIER_ACCENT: Record<PrivilegeTier, string> = {
@@ -32,7 +34,13 @@ const TIER_ACCENT: Record<PrivilegeTier, string> = {
  * list. When an identity has more than one path, each is its own
  * tier-colored group with a "Path N of M" badge, ranked shortest first.
  */
-export function NarrationPanel({ selectedNodeDisplayName, selectedNodeIsScored, hopQueue, hopIndex }: NarrationPanelProps) {
+export function NarrationPanel({
+  selectedNodeDisplayName,
+  selectedNodeIsScored,
+  hopQueue,
+  hopIndex,
+  onExplainPath,
+}: NarrationPanelProps) {
   const activeHop = hopQueue[hopIndex] ?? null;
 
   // hopQueue is built path-by-path (see App.tsx), so hops for the same
@@ -154,6 +162,17 @@ export function NarrationPanel({ selectedNodeDisplayName, selectedNodeIsScored, 
                     </div>
                   );
                 })}
+                <button onClick={() => onExplainPath(group[0].pathId)} style={{
+                  background: "none",
+                  border: "1px solid var(--query-highlight)",
+                  borderRadius: 4,
+                  color: "var(--query-highlight)",
+                  fontSize: 12,
+                  padding: "3px 10px",
+                  cursor: "pointer",
+                }}>
+                  Explain &amp; fix{group[0].pathCount > 1 ? ` path ${pathIdx + 1}` : ""}
+                </button>
               </div>
             );
           })}

@@ -20,6 +20,7 @@ interface RiskPanelProps {
   scores: NhiScore[];
   selectedNodeId: string | null;
   onSelect: (nodeId: string | null) => void;
+  onExplain: (nodeId: string) => void;
 }
 
 export function AgentBadge() {
@@ -50,7 +51,7 @@ export function AgentBadge() {
  * Every number shown comes straight from /graph's nhi_scores — nothing is
  * scored client-side.
  */
-export function RiskPanel({ scores, selectedNodeId, onSelect }: RiskPanelProps) {
+export function RiskPanel({ scores, selectedNodeId, onSelect, onExplain }: RiskPanelProps) {
   const [isCollapsed, setIsCollapsed] = useState(false);
 
   if (scores.length === 0) return null;
@@ -143,6 +144,19 @@ export function RiskPanel({ scores, selectedNodeId, onSelect }: RiskPanelProps) 
                         <span style={{ color: "var(--acheron-text-dim)" }}>{f.reason}</span>
                       </li>
                     ))}
+                    <li style={{ paddingTop: 6 }}>
+                      <button onClick={() => onExplain(s.node_id)} style={{
+                          background: "none",
+                          border: "1px solid var(--query-highlight)",
+                          borderRadius: 4,
+                          color: "var(--query-highlight)",
+                          fontSize: 12,
+                          padding: "3px 10px",
+                          cursor: "pointer",
+                        }}>
+                        Explain &amp; fix
+                      </button>
+                    </li>
                   </ul>
                 )}
               </div>

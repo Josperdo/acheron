@@ -1,7 +1,7 @@
 import logging
 
 import networkx as nx
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Path, Query
 
 from app.config import settings
 from app.graph.builder import build_graph
@@ -11,14 +11,15 @@ from app.ingestion.graph_api import load_live_tenant
 from app.llm.parser import parse_with_llm
 from app.llm.providers import LLMUnavailable, get_provider
 from app.llm.query_schema import LLMOutputError, NotAnswerable
-from app.models.graph_models import Edge, Node
-from app.nhi.scoring import score_all
+from app.models.graph_models import Edge, Node, NodeType
+from app.nhi.scoring import score_all, score_service_principal
 from app.nl.fallback_parser import (
     EXAMPLE_QUESTIONS,
     MAX_QUESTION_LENGTH,
     ParseError,
     parse_question,
 )
+from app.remediation.explain import Explanation, explain, path_subject, service_principal_subject
 from app.rules.engine import run_all_rules
 
 logger = logging.getLogger(__name__)
@@ -122,3 +123,40 @@ async def query_graph(
         "query": query.model_dump(mode="json", exclude_none=True),
         "result": result.model_dump(mode="json"),
     }
+
+
+# --- explain & remediate (review only) --------------------------------------------
+# The client sends an id, never path contents: the server recomputes the path
+# or score from the graph, so nothing the browser sends reaches a prompt or a
+# template. Responses carry PowerShell/Terraform *text* for review; no route
+# here (or anywhere in Acheron) runs it.
+
+
+def _mark_synthetic(result: Explanation) -> Explanation:
+    return result.model_copy(update={"synthetic_ids": settings.ingestion_mode != "live"})
+
+
+@router.get("/explain/path/{path_id}")
+async def explain_path(
+    path_id: str = Path(pattern=r"^[0-9a-f]{16}$", description="EscalationEdge.id from /graph"),
+    ai: bool = Query(False, description="Ask the configured LLM to explain (template otherwise)"),
+) -> Explanation:
+    _, _, graph = await _load_graph()
+    escalation = next((e for e in run_all_rules(graph) if e.id == path_id), None)
+    if escalation is None:
+        raise HTTPException(status_code=404, detail={"message": "No escalation path with that id."})
+    result = await explain(graph, path_subject(graph, escalation), get_provider(), ai)
+    return _mark_synthetic(result)
+
+
+@router.get("/explain/sp/{node_id}")
+async def explain_service_principal(
+    node_id: str = Path(max_length=200, pattern=r"^[A-Za-z0-9._-]+$", description="Service principal node id"),
+    ai: bool = Query(False, description="Ask the configured LLM to explain (template otherwise)"),
+) -> Explanation:
+    _, _, graph = await _load_graph()
+    if node_id not in graph or graph.nodes[node_id].get("type") != NodeType.SERVICE_PRINCIPAL:
+        raise HTTPException(status_code=404, detail={"message": "No service principal with that id."})
+    score = score_service_principal(graph, node_id)
+    result = await explain(graph, service_principal_subject(graph, score), get_provider(), ai)
+    return _mark_synthetic(result)

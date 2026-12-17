@@ -191,3 +191,46 @@ export async function getQueryExamples(): Promise<QueryExamples> {
   const body = await get<{ examples: string[]; llm_provider: LlmProvider }>("/query/examples");
   return { examples: body.examples, llmProvider: body.llm_provider };
 }
+
+// --- Explain & remediate (mirrors backend/app/remediation/) -----------------
+
+export type FixAction = "remove" | "restrict" | "review";
+
+export interface Fix {
+  id: string;
+  action: FixAction;
+  title: string;
+  summary: string;
+  rationale: string;
+  powershell: string;
+  terraform: string | null;
+  scopes: string[];
+  addresses: string[];
+}
+
+export interface Explanation {
+  subject_kind: "path" | "service_principal";
+  subject_id: string;
+  title: string;
+  explanation: string;
+  source: "template" | "llm";
+  notice: string | null;
+  ai_available: boolean;
+  synthetic_ids: boolean;
+  fixes: Fix[];
+  powershell: string;
+  terraform: string | null;
+}
+
+/** What to explain: an escalation path (by EscalationEdge.id) or a scored service principal. */
+export type ExplainTarget = { kind: "path"; id: string } | { kind: "service_principal"; id: string };
+
+export function getExplanation(target: ExplainTarget, ai: boolean, signal?: AbortSignal): Promise<Explanation> {
+  const segment = target.kind === "path" ? "path" : "sp";
+  // Ids only, never path contents: the server recomputes the finding itself.
+  const url = `${API_BASE_URL}/explain/${segment}/${encodeURIComponent(target.id)}${ai ? "?ai=true" : ""}`;
+  return fetch(url, { signal }).then((response) => {
+    if (!response.ok) throw new Error(`/explain responded ${response.status}`);
+    return response.json() as Promise<Explanation>;
+  });
+}
