@@ -138,7 +138,7 @@ def test_query_endpoint_rejects_oversized_question_before_parsing():
 
 
 def test_query_examples_endpoint():
-    assert client.get("/query/examples").json() == {"examples": EXAMPLE_QUESTIONS}
+    assert client.get("/query/examples").json()["examples"] == EXAMPLE_QUESTIONS
 
 
 def test_query_endpoint_is_get_only():

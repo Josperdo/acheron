@@ -4,6 +4,7 @@ import {
   MAX_QUESTION_LENGTH,
   QueryRejectedError,
   getQueryExamples,
+  type LlmProvider,
   runQuery,
   type GraphNode,
   type GraphQuery,
@@ -89,11 +90,19 @@ const dropdownStyle: CSSProperties = {
  * parses it into a validated GraphQuery and runs it server-side; this
  * component only displays what came back. The parsed query is always shown
  * as chips so the user can see exactly what ran — never a black box,
- * whichever parser (rules today, LLM in P6) produced it.
+ * whichever parser (rules, or the LLM fallback for questions the rules
+ * can't parse) produced it.
  */
+const PARSING_MODE_LABEL: Record<LlmProvider, string> = {
+  none: "AI parsing off: built-in question patterns only",
+  anthropic: "AI parsing: Claude (names are pseudonymized before sending)",
+  ollama: "AI parsing: local Ollama model (nothing leaves this machine)",
+};
+
 export function QueryBar({ nodes, response, onResponse }: QueryBarProps) {
   const [question, setQuestion] = useState("");
   const [examples, setExamples] = useState<string[]>([]);
+  const [llmProvider, setLlmProvider] = useState<LlmProvider | null>(null);
   const [error, setError] = useState<{ message: string; examples: string[] } | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [isFocused, setIsFocused] = useState(false);
@@ -102,7 +111,10 @@ export function QueryBar({ nodes, response, onResponse }: QueryBarProps) {
 
   useEffect(() => {
     getQueryExamples()
-      .then(setExamples)
+      .then((body) => {
+        setExamples(body.examples);
+        setLlmProvider(body.llmProvider);
+      })
       .catch(() => setExamples([])); // chips are a convenience; the box works without them
   }, []);
 
@@ -202,7 +214,9 @@ export function QueryBar({ nodes, response, onResponse }: QueryBarProps) {
 
       {showExamples && (
         <div style={dropdownStyle}>
-          <span style={{ fontSize: 11, color: "var(--acheron-text-dim)" }}>Try one of these</span>
+          <span style={{ fontSize: 11, color: "var(--acheron-text-dim)" }}>
+            Try one of these{llmProvider ? ` · ${PARSING_MODE_LABEL[llmProvider]}` : ""}
+          </span>
           <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
             {examples.map((example) => (
               <button

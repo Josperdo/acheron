@@ -10,6 +10,11 @@ services:
     env_file:
       - path: .env
         required: false
+    # Lets LLM_PROVIDER=ollama reach Ollama on the host machine via
+    # http://host.docker.internal:11434 (built in on Docker Desktop; this
+    # line adds it on Linux).
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
 
   frontend:
     build:

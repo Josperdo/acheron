@@ -8,6 +8,9 @@ from app.graph.builder import build_graph
 from app.graph.query import QueryError, run_query
 from app.ingestion.fixtures import load_fixture
 from app.ingestion.graph_api import load_live_tenant
+from app.llm.parser import parse_with_llm
+from app.llm.providers import LLMUnavailable, get_provider
+from app.llm.query_schema import LLMOutputError, NotAnswerable
 from app.models.graph_models import Edge, Node
 from app.nl.fallback_parser import (
     EXAMPLE_QUESTIONS,
@@ -55,8 +58,14 @@ async def get_graph() -> dict[str, list[dict]]:
 
 
 @router.get("/query/examples")
-def query_examples() -> dict[str, list[str]]:
-    return {"examples": EXAMPLE_QUESTIONS}
+def query_examples() -> dict:
+    # Provider name only (none|anthropic|ollama), so the UI can show which
+    # parsing mode is active. Never the model, URL or key.
+    return {"examples": EXAMPLE_QUESTIONS, "llm_provider": settings.llm_provider}
+
+
+def _rejected(message: str) -> HTTPException:
+    return HTTPException(status_code=422, detail={"message": message, "examples": EXAMPLE_QUESTIONS})
 
 
 @router.get("/query")
@@ -68,22 +77,38 @@ async def query_graph(
     GET, not POST: a query is a read, and keeping every route GET keeps the
     CORS policy (allow_methods=["GET"]) and the read-only story intact.
 
-    The question is parsed into a validated GraphQuery (regex parser today;
-    LLM-backed with this as fallback in Pivot P6), then run by the closed
-    executor in app/graph/query.py. The parsed query is returned alongside
-    the result so the UI can show exactly what ran.
+    Parsing is rules first, LLM second: the deterministic parser handles
+    the question shapes it knows (fast, free, nothing leaves the machine).
+    Only questions it rejects go to the configured LLM provider, which
+    sees a pseudonymized prompt (app/llm/anonymize.py). Either way the
+    output is a validated GraphQuery run by the closed executor in
+    app/graph/query.py, and the parsed query is returned so the UI can show
+    exactly what ran. Question text is never logged: it can name users.
     """
     _, _, graph = await _load_graph()
 
+    parser = "rules"
     try:
         query = parse_question(q, graph)
-    except ParseError as exc:
-        # Question text deliberately not logged: it can name tenant users.
-        logger.info("query parse failed: %s", type(exc).__name__)
-        raise HTTPException(
-            status_code=422,
-            detail={"message": str(exc), "examples": EXAMPLE_QUESTIONS},
-        ) from exc
+    except ParseError as rules_error:
+        provider = get_provider()
+        if provider is None:
+            logger.info("query parse failed: %s", type(rules_error).__name__)
+            raise _rejected(str(rules_error)) from rules_error
+        try:
+            query = await parse_with_llm(q, graph, provider)
+            parser = "llm"
+        except NotAnswerable as exc:
+            raise _rejected(
+                "That doesn't look like a question about attack paths. Try one of the examples."
+            ) from exc
+        except LLMOutputError as exc:
+            logger.warning("LLM parse failed: %s", exc)
+            raise _rejected(f"{rules_error} (AI parsing couldn't produce a valid query either.)") from exc
+        except LLMUnavailable as exc:
+            logger.warning("LLM provider unavailable: %s", exc)
+            # Details (URL, status) stay in the server log, not the browser.
+            raise _rejected(f"{rules_error} (AI parsing is unavailable right now.)") from exc
 
     try:
         result = run_query(graph, query)
@@ -91,7 +116,7 @@ async def query_graph(
         raise HTTPException(status_code=422, detail={"message": str(exc)}) from exc
 
     return {
-        "parser": "rules",
+        "parser": parser,
         "query": query.model_dump(mode="json", exclude_none=True),
         "result": result.model_dump(mode="json"),
     }

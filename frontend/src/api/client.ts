@@ -160,7 +160,15 @@ export async function runQuery(question: string, signal?: AbortSignal): Promise<
   return response.json() as Promise<QueryResponse>;
 }
 
-export async function getQueryExamples(): Promise<string[]> {
-  const body = await get<{ examples: string[] }>("/query/examples");
-  return body.examples;
+/** Which LLM (if any) handles questions the rule parser can't. Mirrors Settings.llm_provider. */
+export type LlmProvider = "none" | "anthropic" | "ollama";
+
+export interface QueryExamples {
+  examples: string[];
+  llmProvider: LlmProvider;
+}
+
+export async function getQueryExamples(): Promise<QueryExamples> {
+  const body = await get<{ examples: string[]; llm_provider: LlmProvider }>("/query/examples");
+  return { examples: body.examples, llmProvider: body.llm_provider };
 }
