@@ -32,6 +32,7 @@ export default function App() {
         const identity = graph.nodes.find((n) => n.id === edge.source);
         const target = graph.nodes.find((n) => n.id === edge.target);
         return {
+          pathId: edge.id,
           identityId: edge.source,
           identityDisplayName: identity?.display_name ?? edge.source,
           targetDisplayName: target?.display_name ?? edge.target,

@@ -3,6 +3,7 @@ import { useState } from "react";
 import type { PrivilegeTier } from "../api/client";
 
 export interface BlastRadiusEntry {
+  pathId: string;
   identityId: string;
   identityDisplayName: string;
   targetDisplayName: string;
@@ -73,7 +74,7 @@ export function BlastRadiusSummary({ count, entries, onSelectIdentity }: BlastRa
           >
             {entries.map((entry, i) => (
               <button
-                key={`${entry.identityId}-${entry.targetDisplayName}`}
+                key={entry.pathId}
                 onClick={() => {
                   onSelectIdentity(entry.identityId);
                   setIsOpen(false);

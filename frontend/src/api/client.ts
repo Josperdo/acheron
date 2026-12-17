@@ -1,30 +1,54 @@
-export type NodeType = "identity" | "group" | "role" | "resource";
+// Mirrors backend/app/models/graph_models.py — keep the two in sync.
+export type NodeType =
+  | "identity"
+  | "group"
+  | "role"
+  | "resource"
+  | "service_principal"
+  | "permission";
 export type PrivilegeTier = "standard" | "elevated" | "global_admin";
+export type EdgeType =
+  | "MemberOf"
+  | "HasRole"
+  | "OwnsApp"
+  | "AppHasRole"
+  | "CanAddCredential"
+  | "CanResetPassword"
+  | "CanAddMember"
+  | "GroupHasRole"
+  | "EscalatesTo"
+  | "HasServicePrincipal"
+  | "HasAppPermission"
+  | "HasDelegatedGrant"
+  | "SpHasRole";
+
+export type PropertyValue = string | number | boolean | string[];
 
 export interface GraphNode {
   id: string;
   type: NodeType;
   display_name: string;
   tier: PrivilegeTier;
+  properties: Record<string, PropertyValue>;
 }
 
 export interface GraphEdge {
   source: string;
   target: string;
-  type: string;
+  type: EdgeType;
+  properties: Record<string, PropertyValue>;
 }
 
 export interface EscalationHop {
   source: string;
   target: string;
-  type: string;
+  type: EdgeType;
   narration: string;
 }
 
-export interface EscalationEdge {
-  source: string;
-  target: string;
-  type: string;
+export interface EscalationEdge extends GraphEdge {
+  // Stable hash of rule + endpoints + hop sequence (see EscalationEdge.id).
+  id: string;
   rule: string;
   narration: string;
   hops: EscalationHop[];
