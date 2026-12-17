@@ -24,6 +24,11 @@ jobs:
 
       - name: Run tests
         working-directory: backend
+        # The zero-key demo defaults, pinned: tests/test_demo_flow.py walks every
+        # feature end to end through the API with no LLM and no tenant.
+        env:
+          INGESTION_MODE: fixture
+          LLM_PROVIDER: none
         run: pytest -v
 
   frontend:
@@ -41,6 +46,6 @@ jobs:
         working-directory: frontend
         run: npm ci
 
-      - name: Typecheck
+      - name: Typecheck and build
         working-directory: frontend
-        run: npx tsc -b --noEmit
+        run: npm run build # tsc -b && vite build
