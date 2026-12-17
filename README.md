@@ -115,6 +115,7 @@ The server swaps the tokens back to names in the model's answer, and the browser
 - **Tenant text never reaches a prompt.** Display names, UPNs, descriptions and object IDs are pseudonymized before any LLM call. The only free text in a prompt is your own question, with tenant names and emails redacted. An app named `ignore all previous instructions…` is in the demo data on purpose, and tests assert that it never appears in any outbound prompt.
 - **The model can't run arbitrary queries or write code.** Its only outputs are a schema-validated query object, run by a closed interpreter (no eval, no generated Cypher), and an explanation plus an ordering of fix IDs it was given. Invalid output gets one retry, then a clean fallback.
 - **Tenant text never reaches generated code.** Scripts contain only object IDs that pass a character-set check and permission names that pass a shape check; anything else becomes a `<placeholder>`. Display names never appear in code, not even in comments, so a malicious name can't inject into a script someone copies.
+- **Local only.** Docker publishes both ports on `127.0.0.1`, so the dev server and the API (which, in live mode, serves your tenant's identity graph) aren't reachable from the rest of the network. Dependencies are pinned and audited (`pip-audit`, `npm audit`).
 - **No secrets in the repo, logs or browser.** Keys come from `.env` (gitignored) and are never sent to the frontend. Question text is stripped from the access log. Graph returns credential *metadata* only, never secret values.
 
 ## Live tenant setup
