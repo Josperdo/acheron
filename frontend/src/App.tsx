@@ -1,10 +1,21 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
-import { getGraph, type EscalationHop, type GraphData, type PrivilegeTier } from "./api/client";
+import {
+  getGraph,
+  type EscalationHop,
+  type ExplainTarget,
+  type GraphData,
+  type NhiScore,
+  type PrivilegeTier,
+  type QueryResponse,
+} from "./api/client";
 import { BlastRadiusSummary, type BlastRadiusEntry } from "./components/BlastRadiusSummary";
-import { GraphView } from "./components/GraphView";
+import { GraphView, linkKey, type GraphHighlight } from "./components/GraphView";
 import { Legend } from "./components/Legend";
 import { NarrationPanel, type QueuedHop } from "./components/NarrationPanel";
+import { QueryBar } from "./components/QueryBar";
+import { RemediationDialog } from "./components/RemediationDialog";
+import { RiskPanel } from "./components/RiskPanel";
 import { ThemeToggle } from "./components/ThemeToggle";
 import { useTheme } from "./hooks/useTheme";
 
@@ -16,6 +27,24 @@ export default function App() {
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [hopIndex, setHopIndex] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const [queryResponse, setQueryResponse] = useState<QueryResponse | null>(null);
+  const [focusRequest, setFocusRequest] = useState<{ nodeId: string } | null>(null);
+  const [explainTarget, setExplainTarget] = useState<ExplainTarget | null>(null);
+  // Stable so the dialog's Esc listener isn't re-registered on every hop-timer tick.
+  const closeExplain = useCallback(() => setExplainTarget(null), []);
+
+  // Memoized so GraphView's zoom-to-fit effect fires once per new result,
+  // not on every hop-timer re-render.
+  const highlight: GraphHighlight | null = useMemo(() => {
+    if (queryResponse === null) return null;
+    const nodeIds = new Set<string>();
+    const linkKeys = new Set<string>();
+    for (const path of queryResponse.result.paths) {
+      path.nodes.forEach((id) => nodeIds.add(id));
+      path.edges.forEach((e) => linkKeys.add(linkKey(e.source, e.target, e.type)));
+    }
+    return { nodeIds, linkKeys };
+  }, [queryResponse]);
 
   useEffect(() => {
     getGraph().then(setGraph).catch((err: Error) => setError(err.message));
@@ -32,15 +61,28 @@ export default function App() {
         const identity = graph.nodes.find((n) => n.id === edge.source);
         const target = graph.nodes.find((n) => n.id === edge.target);
         return {
+          pathId: edge.id,
           identityId: edge.source,
           identityDisplayName: identity?.display_name ?? edge.source,
           targetDisplayName: target?.display_name ?? edge.target,
           targetTier: target?.tier ?? ("standard" as PrivilegeTier),
-          hopCount: edge.hops.length,
+          hopCount: edge.path_length,
         };
       })
-      .sort((a, b) => a.hopCount - b.hopCount);
+      .sort((a, b) => a.hopCount - b.hopCount || a.identityDisplayName.localeCompare(b.identityDisplayName));
   }, [graph]);
+
+  const riskByNode = useMemo(
+    () => new Map<string, NhiScore>((graph?.nhi_scores ?? []).map((s) => [s.node_id, s])),
+    [graph],
+  );
+
+  // Leaderboard picks also move the camera; clicks on the canvas don't
+  // (the node is already where the user is looking).
+  const selectFromRiskPanel = (nodeId: string | null) => {
+    setSelectedNodeId(nodeId);
+    if (nodeId !== null) setFocusRequest({ nodeId });
+  };
 
   const blastRadius = useMemo(
     () => new Set(blastRadiusEntries.map((e) => e.identityId)).size,
@@ -58,17 +100,19 @@ export default function App() {
     const matchingPaths = graph.escalation_edges
       .filter((edge) => edge.source === selectedNodeId)
       .slice()
-      .sort((a, b) => a.hops.length - b.hops.length);
+      .sort((a, b) => a.path_length - b.path_length || a.hops.length - b.hops.length);
 
     return matchingPaths.flatMap((path, pathIndex) => {
       const targetNode = graph.nodes.find((n) => n.id === path.target);
       return path.hops.map(
         (hop, hopIndexInPath): QueuedHop => ({
           ...hop,
+          pathId: path.id,
           pathIndex,
           pathCount: matchingPaths.length,
           hopIndexInPath,
           hopCountInPath: path.hops.length,
+          pathLength: path.path_length,
           pathTargetDisplayName: targetNode?.display_name ?? path.target,
           pathTargetTier: targetNode?.tier ?? "standard",
         }),
@@ -118,6 +162,7 @@ export default function App() {
             Entra ID Attack Path Visualizer
           </span>
         </div>
+        {graph && <QueryBar nodes={graph.nodes} response={queryResponse} onResponse={setQueryResponse} />}
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
           {blastRadius > 0 && (
             <BlastRadiusSummary count={blastRadius} entries={blastRadiusEntries} onSelectIdentity={setSelectedNodeId} />
@@ -136,10 +181,45 @@ export default function App() {
         >
           <Legend />
           {error && <p style={{ color: "var(--tier-global-admin)", padding: 16 }}>{error}</p>}
-          {graph && <GraphView graph={graph} activeHop={activeHop} onNodeClick={setSelectedNodeId} theme={theme} />}
+          {graph && <GraphView
+              graph={graph}
+              activeHop={activeHop}
+              highlight={highlight}
+              onNodeClick={setSelectedNodeId}
+              riskByNode={riskByNode}
+              selectedNodeId={selectedNodeId}
+              focusRequest={focusRequest}
+              theme={theme}
+            />}
         </main>
-        <NarrationPanel selectedNodeDisplayName={selectedNodeDisplayName} hopQueue={hopQueue} hopIndex={hopIndex} />
+        <aside
+          style={{
+            width: 320,
+            flexShrink: 0,
+            display: "flex",
+            flexDirection: "column",
+            borderLeft: "1px solid var(--acheron-border)",
+            background: "var(--acheron-panel-bg)",
+          }}
+        >
+          {graph && (
+            <RiskPanel
+              scores={graph.nhi_scores}
+              selectedNodeId={selectedNodeId}
+              onSelect={selectFromRiskPanel}
+              onExplain={(id) => setExplainTarget({ kind: "service_principal", id })}
+            />
+          )}
+          <NarrationPanel
+            selectedNodeDisplayName={selectedNodeDisplayName}
+            selectedNodeIsScored={selectedNodeId !== null && riskByNode.has(selectedNodeId)}
+            hopQueue={hopQueue}
+            hopIndex={hopIndex}
+            onExplainPath={(id) => setExplainTarget({ kind: "path", id })}
+          />
+        </aside>
       </div>
+      {explainTarget && <RemediationDialog target={explainTarget} onClose={closeExplain} />}
     </div>
   );
 }

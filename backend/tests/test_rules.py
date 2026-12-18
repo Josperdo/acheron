@@ -74,12 +74,12 @@ def test_group_owner_escalation_finds_bob_path():
     }
 
 
-def test_run_all_rules_combines_both_with_no_extras():
+def test_run_all_rules_keeps_both_named_rules_unchanged():
     graph = _fixture_graph()
-    escalations = run_all_rules(graph)
+    named = [e for e in run_all_rules(graph) if e.rule != "graph_traversal"]
 
-    assert len(escalations) == 4
-    sources = {e.source for e in escalations}
+    assert len(named) == 4
+    sources = {e.source for e in named}
     assert sources == {"user-alice", "user-bob", "user-eve"}
 
 

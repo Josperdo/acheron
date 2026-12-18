@@ -53,6 +53,38 @@ export function Legend() {
       </Row>
       <div style={{ height: 1, background: "var(--acheron-border)", margin: "6px 0" }} />
       <Row>
+        {/* Mirrors GraphView's hexagonPath: flat-top hexagon, risk-colored ring. */}
+        <svg width="12" height="12" viewBox="-6 -6 12 12" style={{ marginRight: 6, marginLeft: -2 }} aria-hidden="true">
+          <polygon
+            points="5,0 2.5,4.33 -2.5,4.33 -5,0 -2.5,-4.33 2.5,-4.33"
+            fill="var(--tier-standard)"
+            stroke="var(--risk-high)"
+            strokeWidth="1.4"
+          />
+        </svg>
+        Service principal (ring = risk)
+      </Row>
+      <Row>
+        <span
+          style={{
+            display: "inline-block",
+            fontSize: 8,
+            fontWeight: 700,
+            lineHeight: "10px",
+            padding: "0 2px",
+            borderRadius: 5,
+            background: "var(--query-highlight)",
+            color: "var(--on-accent)",
+            marginRight: 6,
+            marginLeft: -2,
+          }}
+        >
+          AI
+        </span>
+        AI agent identity
+      </Row>
+      <div style={{ height: 1, background: "var(--acheron-border)", margin: "6px 0" }} />
+      <Row>
         <span style={{ display: "inline-block", width: 16, height: 0, borderTop: "1px solid var(--acheron-border)", marginRight: 8 }} />
         Permission
       </Row>
@@ -67,6 +99,18 @@ export function Legend() {
           }}
         />
         Escalation path
+      </Row>
+      <Row>
+        <span
+          style={{
+            display: "inline-block",
+            width: 16,
+            height: 0,
+            borderTop: "3px solid var(--query-highlight)",
+            marginRight: 8,
+          }}
+        />
+        Query match
       </Row>
     </div>
   );

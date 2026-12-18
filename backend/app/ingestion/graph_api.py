@@ -2,13 +2,27 @@
 
 Read-only scopes ONLY, ever: Directory.Read.All, RoleManagement.Read.Directory,
 Application.Read.All, Group.Read.All. No write/modify Graph calls are
-permitted in this module.
+permitted in this module (tests/test_nhi.py greps for them).
 
-Narrow scope: this ingests only what the two escalation rules consume —
-users, app ownership + credential capability, an app's service-principal
-role assignments, group ownership + membership capability, and group role
-assignments. Direct user MemberOf/HasRole edges and service principals as
-Identity nodes are not ingested yet (see "Known limitations" in README.md).
+What's ingested:
+- users, app registrations (+ user owners -> OwnsApp / CanAddCredential),
+  groups (+ user owners -> CanAddMember), and privileged directory roles
+  held by groups and service principals.
+- service principals as their own nodes (Pivot P7): those backing an app
+  registration in this tenant, holding a Microsoft Graph permission, or
+  holding a privileged directory role. The hundreds of Microsoft
+  first-party SPs with none of those are skipped.
+- Microsoft Graph application permissions (appRoleAssignedTo on the Graph
+  SP) and delegated grants (oauth2PermissionGrants), as permission nodes
+  tiered by app.nhi.permissions.
+- credential *metadata* only (types, counts, validity dates). Graph never
+  returns secret values, and nothing here asks for them.
+- Application Administrator / Cloud Application Administrator can add
+  credentials to any app, so a held one of those roles gets a tenant-wide
+  CanAddCredential edge to every app (same model as the fixture).
+
+Not ingested yet: direct user MemberOf/HasRole, CanResetPassword, SP owners
+(see "Known limitations" in README.md).
 
 Auth uses azure-identity (ClientSecretCredential from AZURE_TENANT_ID /
 AZURE_CLIENT_ID / AZURE_CLIENT_SECRET in .env) and msgraph-sdk for the calls
@@ -19,6 +33,7 @@ and app.rules.* don't need to know which ingestion path produced the graph.
 
 from collections import defaultdict
 from collections.abc import Iterable
+from datetime import UTC, datetime
 from typing import Any, Protocol
 
 from azure.identity.aio import ClientSecretCredential
@@ -28,11 +43,17 @@ from msgraph.generated.applications.applications_request_builder import (
     ApplicationsRequestBuilder,
 )
 from msgraph.generated.groups.groups_request_builder import GroupsRequestBuilder
-from msgraph.generated.models.o_data_errors.o_data_error import ODataError
+from msgraph.generated.service_principals.item.service_principal_item_request_builder import (
+    ServicePrincipalItemRequestBuilder,
+)
+from msgraph.generated.service_principals.service_principals_request_builder import (
+    ServicePrincipalsRequestBuilder,
+)
 from msgraph.generated.users.users_request_builder import UsersRequestBuilder
 
 from app.config import settings
 from app.models.graph_models import Edge, EdgeType, Node, NodeType, PrivilegeTier
+from app.nhi.permissions import MICROSOFT_GRAPH_APP_ID, classify_graph_permission
 
 GRAPH_SCOPES = ["https://graph.microsoft.com/.default"]
 OWNER_USER_ODATA_TYPE = "#microsoft.graph.user"
@@ -48,6 +69,17 @@ ELEVATED_ROLE_TEMPLATE_IDS = {
     "9b895d92-2cd3-44c7-9d02-a6ac2d5ea5c3",  # Application Administrator
     "158c047a-c907-4556-b7ef-446551a6b5f7",  # Cloud Application Administrator
 }
+# Roles that can add a credential to *any* app registration in the tenant.
+APP_CREDENTIAL_ADMIN_ROLE_IDS = {
+    "9b895d92-2cd3-44c7-9d02-a6ac2d5ea5c3",  # Application Administrator
+    "158c047a-c907-4556-b7ef-446551a6b5f7",  # Cloud Application Administrator
+}
+
+# Entra Agent ID identities are service principals with this OData type
+# (Graph beta; servicePrincipalType "ServiceIdentity"). Best-effort: the
+# v1.0 endpoint may not surface it, in which case is_agent stays false.
+AGENT_IDENTITY_ODATA_TYPE = "#microsoft.graph.agentIdentity"
+MULTI_TENANT_AUDIENCES = {"AzureADMultipleOrgs", "AzureADandPersonalMicrosoftAccount"}
 
 
 class _Paginatable(Protocol):
@@ -69,6 +101,15 @@ def _group_node_id(object_id: str) -> str:
 
 def _role_node_id(role_definition_id: str) -> str:
     return f"role-{role_definition_id}"
+
+
+def _sp_node_id(object_id: str) -> str:
+    return f"sp-{object_id}"
+
+
+def _permission_node_id(kind: str, name: str) -> str:
+    # Only Microsoft Graph permissions are ingested, so kind + name is unique.
+    return f"perm-{kind}-{name}"
 
 
 def _classify_tier(role_definition_id: str) -> PrivilegeTier:
@@ -111,10 +152,51 @@ async def _fetch_users(client: GraphServiceClient) -> list[Any]:
 async def _fetch_applications(client: GraphServiceClient) -> list[Any]:
     config = RequestConfiguration(
         query_parameters=ApplicationsRequestBuilder.ApplicationsRequestBuilderGetQueryParameters(
-            select=["id", "appId", "displayName"]
+            select=["id", "appId", "displayName", "passwordCredentials", "keyCredentials"]
         )
     )
     return await _paginate(client.applications, config)
+
+
+async def _fetch_service_principals(client: GraphServiceClient) -> list[Any]:
+    config = RequestConfiguration(
+        query_parameters=ServicePrincipalsRequestBuilder.ServicePrincipalsRequestBuilderGetQueryParameters(
+            select=[
+                "id",
+                "appId",
+                "displayName",
+                "servicePrincipalType",
+                "signInAudience",
+                "verifiedPublisher",
+                "passwordCredentials",
+                "keyCredentials",
+            ]
+        )
+    )
+    return await _paginate(client.service_principals, config)
+
+
+async def _fetch_graph_permissions(
+    client: GraphServiceClient, graph_sp_id: str
+) -> tuple[dict[str, str], list[Any], list[Any]]:
+    """Microsoft Graph's app-role names, who holds them, and delegated grants to Graph.
+
+    appRoleAssignedTo on the Graph SP lists every application permission
+    granted on Graph in one paginated call, instead of one call per SP.
+    """
+    sp_builder = client.service_principals.by_service_principal_id(graph_sp_id)
+    config = RequestConfiguration(
+        query_parameters=ServicePrincipalItemRequestBuilder.ServicePrincipalItemRequestBuilderGetQueryParameters(
+            select=["id", "appRoles"]
+        )
+    )
+    graph_sp = await sp_builder.get(request_configuration=config)
+    role_names = {
+        str(role.id): role.value for role in (getattr(graph_sp, "app_roles", None) or []) if role.value
+    }
+    assignments = await _paginate(sp_builder.app_role_assigned_to)
+    grants = [g for g in await _paginate(client.oauth2_permission_grants) if g.resource_id == graph_sp_id]
+    return role_names, assignments, grants
 
 
 async def _fetch_groups(client: GraphServiceClient) -> list[Any]:
@@ -144,20 +226,46 @@ def _user_owner_ids(owners: Iterable[Any]) -> Iterable[str]:
     return (owner.id for owner in owners if owner.odata_type == OWNER_USER_ODATA_TYPE)
 
 
-async def _fetch_service_principal(client: GraphServiceClient, app_id: str) -> Any | None:
-    """Look up an app registration's service principal, or None if it has none.
+def _as_utc(value: datetime | None) -> datetime | None:
+    if value is not None and value.tzinfo is None:
+        return value.replace(tzinfo=UTC)
+    return value
 
-    An app registration doesn't always have a service principal (e.g. it was
-    never consented to in this tenant). msgraph-sdk raises ODataError on a 404
-    rather than returning None, so without this one such app would abort the
-    whole ingestion.
-    """
-    try:
-        return await client.service_principals_with_app_id(app_id).get()
-    except ODataError as err:
-        if err.response_status_code == 404:
-            return None
-        raise
+
+def _credential_properties(password_credentials: Iterable[Any], key_credentials: Iterable[Any]) -> dict:
+    """Summarize credential metadata. Dates only: Graph never returns secret values."""
+    now = datetime.now(UTC)
+
+    def active(creds: Iterable[Any]) -> list[Any]:
+        return [c for c in creds if (_as_utc(c.end_date_time) or now) >= now]
+
+    secrets = active(password_credentials)
+    certificates = active(key_credentials)
+    props: dict = {
+        "credential_types": (["secret"] if secrets else []) + (["certificate"] if certificates else []),
+        "active_credential_count": len(secrets) + len(certificates),
+    }
+    lifetimes = [
+        (_as_utc(c.end_date_time) - _as_utc(c.start_date_time)).days
+        for c in secrets
+        if c.start_date_time is not None and c.end_date_time is not None
+    ]
+    if lifetimes:
+        props["secret_max_lifetime_days"] = max(lifetimes)
+    return props
+
+
+def _sp_properties(sp: Any, app: Any | None) -> dict:
+    # Credentials can sit on the app registration, the SP, or both.
+    passwords = list(sp.password_credentials or []) + list(getattr(app, "password_credentials", None) or [])
+    keys = list(sp.key_credentials or []) + list(getattr(app, "key_credentials", None) or [])
+    publisher = sp.verified_publisher
+    return {
+        "is_agent": sp.odata_type == AGENT_IDENTITY_ODATA_TYPE,
+        "multi_tenant": sp.sign_in_audience in MULTI_TENANT_AUDIENCES,
+        "publisher_verified": bool(publisher is not None and publisher.verified_publisher_id),
+        **_credential_properties(passwords, keys),
+    }
 
 
 def _add_role_edge(
@@ -216,11 +324,33 @@ async def _ingest(client: GraphServiceClient) -> tuple[list[Node], list[Edge]]:
     users = await _fetch_users(client)
     applications = await _fetch_applications(client)
     groups = await _fetch_groups(client)
+    service_principals = await _fetch_service_principals(client)
     assignments_by_principal, definitions_by_id = await _fetch_role_assignments(client)
+
+    sp_by_app_id = {sp.app_id: sp for sp in service_principals if sp.app_id}
+    graph_sp = sp_by_app_id.get(MICROSOFT_GRAPH_APP_ID)
+    if graph_sp is not None:
+        role_names, app_permission_assignments, delegated_grants = await _fetch_graph_permissions(
+            client, graph_sp.id
+        )
+    else:  # Graph's SP exists in every real tenant; tolerate its absence anyway
+        role_names, app_permission_assignments, delegated_grants = {}, [], []
 
     nodes: list[Node] = []
     edges: list[Edge] = []
     role_nodes_added: set[str] = set()
+
+    def add_roles(principal_node_id: str, principal_id: str, edge_type: EdgeType) -> None:
+        _add_role_edge(
+            nodes=nodes,
+            edges=edges,
+            role_nodes_added=role_nodes_added,
+            principal_node_id=principal_node_id,
+            principal_id=principal_id,
+            edge_type=edge_type,
+            assignments_by_principal=assignments_by_principal,
+            definitions_by_id=definitions_by_id,
+        )
 
     for user in users:
         nodes.append(
@@ -231,8 +361,11 @@ async def _ingest(client: GraphServiceClient) -> tuple[list[Node], list[Edge]]:
             )
         )
 
+    app_by_sp_id: dict[str, Any] = {}
+    app_node_ids: list[str] = []
     for app in applications:
         app_node_id = _app_node_id(app.id)
+        app_node_ids.append(app_node_id)
         nodes.append(
             Node(id=app_node_id, type=NodeType.RESOURCE, display_name=app.display_name or app.id)
         )
@@ -245,19 +378,87 @@ async def _ingest(client: GraphServiceClient) -> tuple[list[Node], list[Edge]]:
                 Edge(source=owner_node_id, target=app_node_id, type=EdgeType.CAN_ADD_CREDENTIAL)
             )
 
-        service_principal = await _fetch_service_principal(client, app.app_id)
+        # An app registration doesn't always have an SP (never consented here).
+        service_principal = sp_by_app_id.get(app.app_id)
         if service_principal is not None:
-            _add_role_edge(
-                nodes=nodes,
-                edges=edges,
-                role_nodes_added=role_nodes_added,
-                principal_node_id=app_node_id,
-                principal_id=service_principal.id,
-                edge_type=EdgeType.APP_HAS_ROLE,
-                assignments_by_principal=assignments_by_principal,
-                definitions_by_id=definitions_by_id,
+            app_by_sp_id[service_principal.id] = app
+            # Kept on the app (not the SP) so v1's app-owner rule still matches.
+            add_roles(app_node_id, service_principal.id, EdgeType.APP_HAS_ROLE)
+
+    # -- service principals + Graph permissions --------------------------------
+    app_perms_by_sp: dict[str, set[str]] = defaultdict(set)
+    for assignment in app_permission_assignments:
+        name = role_names.get(str(assignment.app_role_id))
+        if assignment.principal_type == "ServicePrincipal" and name:
+            app_perms_by_sp[str(assignment.principal_id)].add(name)
+
+    # One edge per (SP, scope); admin consent (AllPrincipals) outranks per-user.
+    delegated_by_sp: dict[str, dict[str, str]] = defaultdict(dict)
+    for grant in delegated_grants:
+        for scope in (grant.scope or "").split():
+            current = delegated_by_sp[grant.client_id].get(scope)
+            if current != "AllPrincipals":
+                delegated_by_sp[grant.client_id][scope] = grant.consent_type or "Principal"
+
+    permission_nodes_added: set[str] = set()
+
+    def permission_node(kind: str, name: str) -> str:
+        node_id = _permission_node_id(kind, name)
+        if node_id not in permission_nodes_added:
+            nodes.append(
+                Node(
+                    id=node_id,
+                    type=NodeType.PERMISSION,
+                    display_name=name,
+                    tier=classify_graph_permission(name),
+                    properties={"resource": "Microsoft Graph", "permission_type": kind},
+                )
+            )
+            permission_nodes_added.add(node_id)
+        return node_id
+
+    for sp in service_principals:
+        if graph_sp is not None and sp.id == graph_sp.id:
+            continue
+        app = app_by_sp_id.get(sp.id)
+        holds_privileged_role = any(
+            _classify_tier(role_id) != PrivilegeTier.STANDARD
+            for role_id in assignments_by_principal.get(sp.id, [])
+        )
+        if app is None and not (app_perms_by_sp.get(sp.id) or delegated_by_sp.get(sp.id) or holds_privileged_role):
+            continue  # first-party noise: nothing to score, nothing to traverse
+
+        sp_node_id = _sp_node_id(sp.id)
+        nodes.append(
+            Node(
+                id=sp_node_id,
+                type=NodeType.SERVICE_PRINCIPAL,
+                display_name=sp.display_name or sp.id,
+                properties=_sp_properties(sp, app),
+            )
+        )
+        if app is not None:
+            edges.append(
+                Edge(source=_app_node_id(app.id), target=sp_node_id, type=EdgeType.HAS_SERVICE_PRINCIPAL)
+            )
+        else:
+            add_roles(sp_node_id, sp.id, EdgeType.SP_HAS_ROLE)
+
+        for name in sorted(app_perms_by_sp.get(sp.id, ())):
+            edges.append(
+                Edge(source=sp_node_id, target=permission_node("application", name), type=EdgeType.HAS_APP_PERMISSION)
+            )
+        for name, consent_type in sorted(delegated_by_sp.get(sp.id, {}).items()):
+            edges.append(
+                Edge(
+                    source=sp_node_id,
+                    target=permission_node("delegated", name),
+                    type=EdgeType.HAS_DELEGATED_GRANT,
+                    properties={"consent_type": consent_type},
+                )
             )
 
+    # -- groups ----------------------------------------------------------------
     for group in groups:
         group_node_id = _group_node_id(group.id)
         nodes.append(
@@ -271,15 +472,20 @@ async def _ingest(client: GraphServiceClient) -> tuple[list[Node], list[Edge]]:
                 Edge(source=owner_node_id, target=group_node_id, type=EdgeType.CAN_ADD_MEMBER)
             )
 
-        _add_role_edge(
-            nodes=nodes,
-            edges=edges,
-            role_nodes_added=role_nodes_added,
-            principal_node_id=group_node_id,
-            principal_id=group.id,
-            edge_type=EdgeType.GROUP_HAS_ROLE,
-            assignments_by_principal=assignments_by_principal,
-            definitions_by_id=definitions_by_id,
-        )
+        add_roles(group_node_id, group.id, EdgeType.GROUP_HAS_ROLE)
+
+    # -- tenant-wide app credential admins ---------------------------------------
+    for role_id in sorted(APP_CREDENTIAL_ADMIN_ROLE_IDS):
+        role_node_id = _role_node_id(role_id)
+        if role_node_id in role_nodes_added:
+            for app_node_id in app_node_ids:
+                edges.append(
+                    Edge(
+                        source=role_node_id,
+                        target=app_node_id,
+                        type=EdgeType.CAN_ADD_CREDENTIAL,
+                        properties={"scope": "tenant"},
+                    )
+                )
 
     return nodes, edges

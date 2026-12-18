@@ -1,18 +1,24 @@
 import type { EscalationHop, PrivilegeTier } from "../api/client";
 
 export interface QueuedHop extends EscalationHop {
+  pathId: string; // EscalationEdge.id, for "Explain & fix"
   pathIndex: number;
   pathCount: number;
   hopIndexInPath: number;
   hopCountInPath: number;
+  // Graph edges in the path; hopCountInPath counts narration steps.
+  pathLength: number;
   pathTargetDisplayName: string;
   pathTargetTier: PrivilegeTier;
 }
 
 interface NarrationPanelProps {
   selectedNodeDisplayName: string | null;
+  /** The selection is a scored service principal; its breakdown lives in RiskPanel. */
+  selectedNodeIsScored: boolean;
   hopQueue: QueuedHop[];
   hopIndex: number;
+  onExplainPath: (pathId: string) => void;
 }
 
 const TIER_ACCENT: Record<PrivilegeTier, string> = {
@@ -28,7 +34,13 @@ const TIER_ACCENT: Record<PrivilegeTier, string> = {
  * list. When an identity has more than one path, each is its own
  * tier-colored group with a "Path N of M" badge, ranked shortest first.
  */
-export function NarrationPanel({ selectedNodeDisplayName, hopQueue, hopIndex }: NarrationPanelProps) {
+export function NarrationPanel({
+  selectedNodeDisplayName,
+  selectedNodeIsScored,
+  hopQueue,
+  hopIndex,
+  onExplainPath,
+}: NarrationPanelProps) {
   const activeHop = hopQueue[hopIndex] ?? null;
 
   // hopQueue is built path-by-path (see App.tsx), so hops for the same
@@ -39,16 +51,7 @@ export function NarrationPanel({ selectedNodeDisplayName, hopQueue, hopIndex }: 
   }
 
   return (
-    <aside
-      style={{
-        width: 320,
-        flexShrink: 0,
-        borderLeft: "1px solid var(--acheron-border)",
-        background: "var(--acheron-panel-bg)",
-        padding: 16,
-        overflowY: "auto",
-      }}
-    >
+    <section style={{ flex: 1, minHeight: 0, padding: 16, overflowY: "auto" }}>
       <h2
         style={{
           fontSize: 12,
@@ -70,7 +73,11 @@ export function NarrationPanel({ selectedNodeDisplayName, hopQueue, hopIndex }: 
       {selectedNodeDisplayName !== null && hopQueue.length === 0 && (
         <>
           <p style={{ fontWeight: 600, margin: "0 0 6px" }}>{selectedNodeDisplayName}</p>
-          <p style={{ color: "var(--acheron-text-dim)", fontSize: 13 }}>No known escalation path.</p>
+          <p style={{ color: "var(--acheron-text-dim)", fontSize: 13 }}>
+            {selectedNodeIsScored
+              ? "Service principal: see its risk breakdown in the risk panel above."
+              : "No known escalation path."}
+          </p>
         </>
       )}
 
@@ -101,7 +108,7 @@ export function NarrationPanel({ selectedNodeDisplayName, hopQueue, hopIndex }: 
                       marginBottom: 10,
                     }}
                   >
-                    Path {pathIdx + 1} of {group[0].pathCount} · {group[0].hopCountInPath} hops · via{" "}
+                    Path {pathIdx + 1} of {group[0].pathCount} · {group[0].pathLength} {group[0].pathLength === 1 ? "hop" : "hops"} · via{" "}
                     {group[0].pathTargetDisplayName}
                   </div>
                 )}
@@ -155,11 +162,22 @@ export function NarrationPanel({ selectedNodeDisplayName, hopQueue, hopIndex }: 
                     </div>
                   );
                 })}
+                <button onClick={() => onExplainPath(group[0].pathId)} style={{
+                  background: "none",
+                  border: "1px solid var(--query-highlight)",
+                  borderRadius: 4,
+                  color: "var(--query-highlight)",
+                  fontSize: 12,
+                  padding: "3px 10px",
+                  cursor: "pointer",
+                }}>
+                  Explain &amp; fix{group[0].pathCount > 1 ? ` path ${pathIdx + 1}` : ""}
+                </button>
               </div>
             );
           })}
         </>
       )}
-    </aside>
+    </section>
   );
 }

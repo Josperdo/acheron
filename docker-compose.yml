@@ -3,20 +3,28 @@ services:
     build:
       context: .
       dockerfile: backend/Dockerfile
+    # Bound to localhost: in live mode /graph serves your tenant's identity
+    # graph, so it must not be reachable from the rest of the network.
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     # Optional: if .env exists, INGESTION_MODE and the AZURE_* values flow in
     # from it. Without one, the backend defaults to fixture mode.
     env_file:
       - path: .env
         required: false
+    # Lets LLM_PROVIDER=ollama reach Ollama on the host machine via
+    # http://host.docker.internal:11434 (built in on Docker Desktop; this
+    # line adds it on Linux).
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
 
   frontend:
     build:
       context: frontend
       dockerfile: Dockerfile
+    # The Vite dev server is for local use only; never expose it to the network.
     ports:
-      - "5173:5173"
+      - "127.0.0.1:5173:5173"
     environment:
       VITE_API_BASE_URL: http://localhost:8000
     depends_on:

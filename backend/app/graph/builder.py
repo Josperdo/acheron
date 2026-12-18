@@ -36,6 +36,6 @@ def build_graph(nodes: list[Node], edges: list[Edge]) -> nx.MultiDiGraph:
                 f"edge {edge.source!r} -> {edge.target!r} ({edge.type}): "
                 f"target {edge.target!r} does not match any node id"
             )
-        graph.add_edge(edge.source, edge.target, type=edge.type)
+        graph.add_edge(edge.source, edge.target, type=edge.type, properties=edge.properties)
 
     return graph
