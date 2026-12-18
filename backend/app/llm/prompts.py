@@ -18,13 +18,13 @@ Query fields:
   - node_ref: one specific entity, using a "ref" from the entity list below. Never invent a ref.
 - max_hops: 1 to {max_hops}. Use the number the question gives; otherwise 4.
 - via_edge_types: null to allow every traversable edge, or a subset if the question restricts how paths may travel.
-- shortest_only: true when the question asks for the shortest or most direct path.
-- supported: false when the question is not about who or what can reach which privileges or paths; the other fields are then ignored.
+- shortest_only: true only when the question asks for the shortest, quickest or most direct path; otherwise false.
+- supported: true for any question about whether or how someone or something could gain access, escalate, become an admin, or reach a role, permission or path, however casually it is phrased ("is there any way...", "could X end up with..."). false only when the question has nothing to do with access in this tenant; the other fields are then ignored.
 
 Conventions:
 - "who" means start.type = identity.
-- "Global Admin" / "Global Administrator" / "GA" means target.min_tier = global_admin (not the role's ref), so GA-equivalent permissions count.
-- "privileged", "admin", "elevated" without a specific role means target.min_tier = elevated.
+- "Global Admin" / "Global Administrator" / "GA" means target.min_tier = global_admin with target.type null (not the role's ref), so GA-equivalent permissions count.
+- "privileged", "admin", "admin rights", "elevated" without a specific role means target.min_tier = elevated with target.type null.
 - A specifically named role or permission uses its ref from the entity list.
 - People, groups and apps in the question already appear as refs (like USER_3); use them as node_ref.
 

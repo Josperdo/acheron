@@ -47,8 +47,12 @@ def _node_filter_schema() -> dict[str, Any]:
 LLM_QUERY_SCHEMA: dict[str, Any] = {
     "type": "object",
     "additionalProperties": False,
+    # Property order is generation order for constrained decoders (Ollama
+    # follows it): `supported` comes last so the model works out the query
+    # before judging whether the question is answerable. First, a 7B model
+    # committed to supported=false on casual phrasings ("is there any way for
+    # X to end up with admin rights?") while filling in a correct query.
     "properties": {
-        "supported": {"type": "boolean"},
         "start": _node_filter_schema(),
         "target": _node_filter_schema(),
         "max_hops": {"type": "integer", "enum": list(range(1, MAX_HOPS + 1))},
@@ -59,8 +63,9 @@ LLM_QUERY_SCHEMA: dict[str, Any] = {
             ]
         },
         "shortest_only": {"type": "boolean"},
+        "supported": {"type": "boolean"},
     },
-    "required": ["supported", "start", "target", "max_hops", "via_edge_types", "shortest_only"],
+    "required": ["start", "target", "max_hops", "via_edge_types", "shortest_only", "supported"],
 }
 
 
